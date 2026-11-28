@@ -421,22 +421,43 @@ module MckComparators =
                 Some normalized
         | _ -> None
 
+    let private tryNormalizeV4Name (value: IrJson) : string option =
+        match value with
+        | JString s ->
+            match CanonicalNames.parseName s with
+            | Ok parsed -> Some(CanonicalNames.nameToString parsed)
+            | Error _ -> None
+        | JArray items ->
+            let words =
+                items
+                |> List.choose (function
+                    | JString w -> Some w
+                    | _ -> None)
+
+            if words.Length = items.Length then
+                match CanonicalNames.parseLegacyName words with
+                | Ok parsed -> Some(CanonicalNames.nameToString parsed)
+                | Error _ -> None
+            else
+                None
+        | _ -> None
+
     let private tryNormalizeV4Variable (value: IrJson) : IrJson option =
         match value with
-        | JObject [ "Variable", JString name ] -> Some(JString name)
         | JObject [ "Variable", JObject fields ] when not (hasNonEmptyAttributes fields) ->
-            let onlyKnown = fields |> List.forall (fun (k, _) -> k = "name" || k = "attributes")
+            let onlyKnown =
+                fields
+                |> List.forall (fun (k, _) -> k = "name" || k = "attributes" || k = "attrs")
 
             let nameOpt =
                 fields
-                |> List.tryPick (fun (k, v) ->
-                    match k, v with
-                    | "name", JString s -> Some s
-                    | _ -> None)
+                |> List.tryPick (fun (k, v) -> if k = "name" then tryNormalizeV4Name v else None)
 
             match onlyKnown, nameOpt with
             | true, Some name -> Some(JString name)
             | _ -> None
+        | JObject [ "Variable", nameNode ] ->
+            tryNormalizeV4Name nameNode |> Option.map JString
         | _ -> None
 
     let private tryNormalizeV4List (canonicalize: IrJson -> IrJson) (value: IrJson) : IrJson option =
@@ -445,7 +466,7 @@ module MckComparators =
         | JObject [ "List", JObject fields ] when not (hasNonEmptyAttributes fields) ->
             let onlyKnown =
                 fields
-                |> List.forall (fun (k, _) -> k = "items" || k = "elements" || k = "attributes")
+                |> List.forall (fun (k, _) -> k = "items" || k = "elements" || k = "attributes" || k = "attrs")
 
             let itemsOpt =
                 fields
@@ -710,11 +731,128 @@ module MckComparators =
             | _ -> Error "A legacy QName is [module, name]."
         | _ -> Error "Expected a canonical QName string or legacy [module, name] array."
 
+    let private hasV4AccessControlMember (element: JsonElement) : bool =
+        if element.ValueKind <> JsonValueKind.Object then
+            false
+        else
+            let mutable found = false
+
+            for prop in element.EnumerateObject() do
+                match prop.Name with
+                | "Public"
+                | "Private"
+                | "public"
+                | "private"
+                | "pub"
+                | "access" -> found <- true
+                | _ -> ()
+
+            found
+
+    let private writeObj (writer: Utf8JsonWriter) (body: unit -> unit) =
+        writer.WriteStartObject()
+        body ()
+        writer.WriteEndObject()
+
+    let private writePropObj (writer: Utf8JsonWriter) (name: string) (body: unit -> unit) =
+        writer.WritePropertyName(name)
+        writeObj writer body
+
+    let private readWrappedV4Node
+        (writeBody: Utf8JsonWriter -> JsonElement -> unit)
+        (element: JsonElement) =
+        use stream = new MemoryStream()
+
+        do
+            use writer = new Utf8JsonWriter(stream)
+
+            writeObj writer (fun () ->
+                writer.WriteNumber("formatVersion", 4)
+                writer.WritePropertyName("distribution")
+                writeBody writer element)
+
+        use doc = JsonDocument.Parse(stream.ToArray())
+        V4Json.readDistribution doc.RootElement
+
+    let private writeV4AccessControlledElement (wrapPublic: bool) (writer: Utf8JsonWriter) (element: JsonElement) =
+        if wrapPublic then
+            writeObj writer (fun () ->
+                writer.WritePropertyName("Public")
+                element.WriteTo writer)
+        else
+            element.WriteTo writer
+
+    let private writeV4LibraryEnvelope (writer: Utf8JsonWriter) (writeDef: unit -> unit) =
+        writeObj writer (fun () ->
+            writePropObj writer "Library" (fun () ->
+                writer.WriteString("packageName", "p")
+                writePropObj writer "dependencies" ignore
+                writer.WritePropertyName("def")
+                writeDef ()))
+
+    let private writeV4SpecsEnvelope (writer: Utf8JsonWriter) (writeSpec: unit -> unit) =
+        writeObj writer (fun () ->
+            writePropObj writer "Specs" (fun () ->
+                writer.WriteString("packageName", "p")
+                writePropObj writer "dependencies" ignore
+                writer.WritePropertyName("spec")
+                writeSpec ()))
+
+    let private writeV4LibraryModuleEntry
+        (section: string)
+        (entryKey: string)
+        (wrapPublic: bool)
+        (writer: Utf8JsonWriter)
+        (element: JsonElement) =
+        writeV4LibraryEnvelope writer (fun () ->
+            writeObj writer (fun () ->
+                writePropObj writer "modules" (fun () ->
+                    writePropObj writer "m" (fun () ->
+                        writePropObj writer "Public" (fun () ->
+                            writePropObj writer section (fun () ->
+                                writer.WritePropertyName(entryKey)
+                                writeV4AccessControlledElement wrapPublic writer element))))))
+
+    let private writeV4LibraryModule (wrapPublic: bool) (writer: Utf8JsonWriter) (element: JsonElement) =
+        writeV4LibraryEnvelope writer (fun () ->
+            writeObj writer (fun () ->
+                writePropObj writer "modules" (fun () ->
+                    writer.WritePropertyName("m")
+                    writeV4AccessControlledElement wrapPublic writer element)))
+
+    let private writeV4LibraryPackage (writer: Utf8JsonWriter) (element: JsonElement) =
+        writeV4LibraryEnvelope writer (fun () -> element.WriteTo writer)
+
+    let private writeV4SpecsModuleEntry
+        (section: string)
+        (entryKey: string)
+        (writer: Utf8JsonWriter)
+        (element: JsonElement) =
+        writeV4SpecsEnvelope writer (fun () ->
+            writeObj writer (fun () ->
+                writePropObj writer "modules" (fun () ->
+                    writePropObj writer "m" (fun () ->
+                        writePropObj writer section (fun () ->
+                            writer.WritePropertyName(entryKey)
+                            element.WriteTo writer)))))
+
+    let private writeV4SpecsModule (writer: Utf8JsonWriter) (element: JsonElement) =
+        writeV4SpecsEnvelope writer (fun () ->
+            writeObj writer (fun () ->
+                writePropObj writer "modules" (fun () ->
+                    writer.WritePropertyName("m")
+                    element.WriteTo writer)))
+
+    let private writeV4SpecsPackage (writer: Utf8JsonWriter) (element: JsonElement) =
+        writeV4SpecsEnvelope writer (fun () -> element.WriteTo writer)
+
     let private tryCompareV4Typed (nodeKind: string option) (expRoot: JsonElement) (actRoot: JsonElement) : Result<unit, string> option =
         let formatCanonical (write: 'a -> Result<byte array, V4WriteError>) (fallback: JsonElement) (v: 'a) =
             match write v with
             | Ok bytes -> Encoding.UTF8.GetString bytes
             | Error _ -> canonicalJsonString fallback true
+
+        let writeDistribution (d: V4Document) = V4JsonWriter.writeDistribution true d.Distribution
 
         let comparePair write exp act =
             if exp = act then
@@ -758,15 +896,68 @@ module MckComparators =
             | Ok expVal, Ok actVal -> Some(comparePair write expVal actVal)
             | _ -> None
 
+        let wrapAccess = not (hasV4AccessControlMember expRoot)
+        let readValueDef = readWrappedV4Node (writeV4LibraryModuleEntry "values" "v" wrapAccess)
+        let readTypeDef = readWrappedV4Node (writeV4LibraryModuleEntry "types" "t" wrapAccess)
+        let readValueSpec = readWrappedV4Node (writeV4SpecsModuleEntry "values" "v")
+        let readTypeSpec = readWrappedV4Node (writeV4SpecsModuleEntry "types" "t")
+        let readModuleDef = readWrappedV4Node (writeV4LibraryModule wrapAccess)
+        let readModuleSpec = readWrappedV4Node writeV4SpecsModule
+        let readPackageDef = readWrappedV4Node writeV4LibraryPackage
+        let readPackageSpec = readWrappedV4Node writeV4SpecsPackage
+
         match nodeKind |> Option.map (fun s -> s.Trim().ToLowerInvariant()) with
         | Some("distribution" | "document" | "library" | "specs" | "package") ->
-            compareStrict "distribution" V4Json.readDistribution (fun (d: V4Document) -> V4JsonWriter.writeDistribution true d.Distribution)
+            compareStrict "distribution" V4Json.readDistribution writeDistribution
         | Some "type" ->
             compareStrict "Type" V4Json.readType (V4JsonWriter.writeType true)
         | Some "value" ->
             compareStrict "Value" V4Json.readValue (V4JsonWriter.writeValue true)
         | Some "pattern" ->
             compareStrict "Pattern" V4Json.readPattern (V4JsonWriter.writePattern true)
+        | Some "valuedefinition" ->
+            compareStrict "ValueDefinition" readValueDef writeDistribution
+        | Some "typedefinition" ->
+            compareStrict "TypeDefinition" readTypeDef writeDistribution
+        | Some "valuespecification" ->
+            compareStrict "ValueSpecification" readValueSpec writeDistribution
+        | Some "typespecification" ->
+            compareStrict "TypeSpecification" readTypeSpec writeDistribution
+        | Some "moduledefinition" ->
+            compareStrict "ModuleDefinition" readModuleDef writeDistribution
+        | Some "modulespecification" ->
+            compareStrict "ModuleSpecification" readModuleSpec writeDistribution
+        | Some "packagedefinition" ->
+            compareStrict "PackageDefinition" readPackageDef writeDistribution
+        | Some "packagespecification" ->
+            compareStrict "PackageSpecification" readPackageSpec writeDistribution
+        | Some "definition" ->
+            let defReaders =
+                [
+                    readValueDef
+                    readTypeDef
+                    readValueSpec
+                    readTypeSpec
+                    readModuleDef
+                    readModuleSpec
+                    readPackageDef
+                    readPackageSpec
+                ]
+
+            let defResults =
+                defReaders
+                |> List.choose (fun reader -> compareIfBothDecode reader writeDistribution)
+
+            match defResults with
+            | [] ->
+                if defReaders |> List.exists (fun reader -> Result.isOk (reader expRoot)) then
+                    Some(Error "Actual IR v4 definition/specification node is invalid for the expected node kind.")
+                else
+                    None
+            | results ->
+                match results |> List.tryPick (function Error e -> Some e | Ok() -> None) with
+                | Some err -> Some(Error err)
+                | None -> Some(Ok())
         | Some "name" ->
             compareNamedStrict "Name" readV4Name CanonicalNames.nameToString
         | Some("path" | "packagename" | "modulename" | "modulepath") ->
@@ -806,9 +997,9 @@ module MckComparators =
                 else
                     Some results.Head
         | Some _ ->
-            compareStrict "distribution" V4Json.readDistribution (fun (d: V4Document) -> V4JsonWriter.writeDistribution true d.Distribution)
+            compareStrict "distribution" V4Json.readDistribution writeDistribution
         | None ->
-            match compareStrict "distribution" V4Json.readDistribution (fun (d: V4Document) -> V4JsonWriter.writeDistribution true d.Distribution) with
+            match compareStrict "distribution" V4Json.readDistribution writeDistribution with
             | Some res -> Some res
             | None ->
                 // Without a declared node kind, check every standalone v4 reader that decodes both sides so an
@@ -822,7 +1013,19 @@ module MckComparators =
                     ]
                     |> List.choose id
 
-                match candidates with
+                let effectiveCandidates =
+                    if not (List.isEmpty candidates) then
+                        candidates
+                    else
+                        [
+                            compareIfBothDecode readValueDef writeDistribution
+                            compareIfBothDecode readTypeDef writeDistribution
+                            compareIfBothDecode readValueSpec writeDistribution
+                            compareIfBothDecode readTypeSpec writeDistribution
+                        ]
+                        |> List.choose id
+
+                match effectiveCandidates with
                 | [] -> None
                 | results ->
                     match results |> List.tryPick (function Error e -> Some e | Ok() -> None) with
@@ -1338,6 +1541,7 @@ module MckWorkspace =
                                                             elif cap.Value.EndsWith(".single.type", StringComparison.Ordinal) then Some "Type"
                                                             elif cap.Value.EndsWith(".single.pattern", StringComparison.Ordinal) then Some "Pattern"
                                                             elif cap.Value.EndsWith(".single.name", StringComparison.Ordinal) then Some "Naming"
+                                                            elif cap.Value.EndsWith(".single.definition", StringComparison.Ordinal) then Some "Definition"
                                                             elif cap.Value.EndsWith(".single.distribution", StringComparison.Ordinal) then Some "Distribution"
                                                             else None)
                                                         |> List.distinct

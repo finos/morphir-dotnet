@@ -163,6 +163,72 @@ module private V4IrNodeMother =
                 ]
         )
 
+    let standaloneExpressionBodyWithBody (bodyPayload: JsonValue) =
+        toUtf8 (
+            obj
+                [
+                    "ExpressionBody",
+                    obj
+                        [
+                            "inputTypes", obj []
+                            "outputType", str (CanonicalNames.fqNameToString sdkIntFq)
+                            "body", bodyPayload
+                        ]
+                ]
+        )
+
+    let accessControlledExpressionBody (accessKey: string) (bodyPayload: JsonValue) =
+        toUtf8 (
+            obj
+                [
+                    accessKey,
+                    obj
+                        [
+                            "ExpressionBody",
+                            obj
+                                [
+                                    "inputTypes", obj []
+                                    "outputType", str (CanonicalNames.fqNameToString sdkIntFq)
+                                    "body", bodyPayload
+                                ]
+                        ]
+                ]
+        )
+
+    let flatAccessExpressionBody (accessValue: string) (bodyPayload: JsonValue) =
+        toUtf8 (
+            obj
+                [
+                    "access", str accessValue
+                    "ExpressionBody",
+                    obj
+                        [
+                            "inputTypes", obj []
+                            "outputType", str (CanonicalNames.fqNameToString sdkIntFq)
+                            "body", bodyPayload
+                        ]
+                ]
+        )
+
+    let standaloneTypeAlias (typeParam: JsonValue) (aliasedType: JsonValue) =
+        toUtf8 (
+            obj
+                [
+                    "TypeAliasDefinition",
+                    obj
+                        [
+                            "typeParams", arr [ typeParam ]
+                            "typeExp", aliasedType
+                        ]
+                ]
+        )
+
+    let legacyTypeAlias (typeParam: JsonValue) (aliasedType: JsonValue) =
+        toUtf8 (arr [ str "TypeAliasDefinition"; arr [ typeParam ]; aliasedType ])
+
+    let syntheticVariableHolder (bodyPayload: JsonValue) =
+        toUtf8 (obj [ "syntheticBody", bodyPayload ])
+
     let standaloneExpressionBodyWithConstraint (attrKey: string) (constraintPayload: JsonValue) =
         toUtf8 (
             obj
@@ -839,6 +905,62 @@ let prepareVerifyAndRenderTests =
                         (V4IrNodeMother.standaloneExpressionBodyWithOutputType "morphir/SDK:basics#bool")
                         (V4IrNodeMother.standaloneExpressionBodyWithOutputType "morphir/sdk:basics#bool"))
                     "standalone ValueDefinition must distinguish morphir/SDK from morphir/sdk"
+
+                // Standalone v4 ValueDefinition decodes through authoritative V4Json reader, normalizing legacy Variable arrays
+                let valDefStrVar = V4IrNodeMother.standaloneExpressionBodyWithBody (str "foo-bar")
+                let valDefLegacyVar = V4IrNodeMother.standaloneExpressionBodyWithBody (obj [ "Variable", arr [ str "foo"; str "bar" ] ])
+                let valDefOtherVar = V4IrNodeMother.standaloneExpressionBodyWithBody (obj [ "Variable", arr [ str "bar"; str "foo" ] ])
+                let valDefInitialismStr = V4IrNodeMother.standaloneExpressionBodyWithBody (str "value-in-USD")
+                let valDefInitialismLegacy = V4IrNodeMother.standaloneExpressionBodyWithBody (obj [ "Variable", arr [ str "value"; str "in"; str "u"; str "s"; str "d" ] ])
+
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "ValueDefinition") valDefStrVar valDefLegacyVar)
+                    "standalone ValueDefinition normalizes canonical variable string vs legacy Variable array"
+
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "ValueDefinition") valDefInitialismStr valDefInitialismLegacy)
+                    "standalone ValueDefinition normalizes initialism variable string vs legacy Variable array"
+
+                Expect.isError
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "ValueDefinition") valDefStrVar valDefOtherVar)
+                    "standalone ValueDefinition rejects distinct variable names"
+
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Definition") valDefStrVar valDefLegacyVar)
+                    "inferred Definition mode normalizes standalone ValueDefinition legacy Variable arrays"
+
+                // AccessControlled ValueDefinition preserves access control distinctions and equivalent spellings
+                let pubKeyDef = V4IrNodeMother.accessControlledExpressionBody "Public" (str "foo-bar")
+                let pubFlatDef = V4IrNodeMother.flatAccessExpressionBody "Public" (obj [ "Variable", arr [ str "foo"; str "bar" ] ])
+                let privKeyDef = V4IrNodeMother.accessControlledExpressionBody "Private" (str "foo-bar")
+
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "ValueDefinition") pubKeyDef pubFlatDef)
+                    "access-controlled ValueDefinition accepts equivalent Public spellings"
+
+                Expect.isError
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "ValueDefinition") pubKeyDef privKeyDef)
+                    "access-controlled ValueDefinition distinguishes Public from Private"
+
+                Expect.isError
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "ValueDefinition") valDefStrVar pubKeyDef)
+                    "bare ValueDefinition does not match access-controlled ValueDefinition"
+
+                // Standalone v4 TypeDefinition normalizes canonical object vs legacy tagged array
+                let typeAliasObj = V4IrNodeMother.standaloneTypeAlias (str "item-type") (str "item-type")
+                let typeAliasLegacy = V4IrNodeMother.legacyTypeAlias (arr [ str "item"; str "type" ]) (obj [ "Variable", arr [ str "item"; str "type" ] ])
+
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "TypeDefinition") typeAliasObj typeAliasLegacy)
+                    "standalone TypeDefinition normalizes canonical object vs legacy tagged array"
+
+                // Fallback canonicalIr also normalizes legacy Variable arrays inside non-standard shapes
+                Expect.isOk
+                    (MckComparators.compareIrSemantic
+                        (Some "4")
+                        (V4IrNodeMother.syntheticVariableHolder (str "foo-bar"))
+                        (V4IrNodeMother.syntheticVariableHolder (obj [ "Variable", arr [ str "foo"; str "bar" ] ])))
+                    "fallback canonicalIr normalizes legacy Variable name array"
 
                 // v4 inputTypes must preserve parameter order (x, y != y, x), while empty [] equals empty {}
                 let paramsXY = V4IrNodeMother.inputTypesMap [ "x", V4IrNodeMother.sdkIntFq; "y", V4IrNodeMother.sdkBoolFq ]
