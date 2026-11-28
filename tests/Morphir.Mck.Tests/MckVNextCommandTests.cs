@@ -565,6 +565,43 @@ public sealed class MckVNextCommandTests
     }
 
     [Test]
+    public async Task ManagedProcessSharesSingleStdoutBufferAcrossReadLineReadFrameAndReadBytes()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        await using var sb = TestSandbox.Create("mck-vnext-mixed-io-");
+        var scriptPath = sb.PathOf("mixed.sh");
+        // Emits a greeting line, a Content-Length frame, and trailing bytes in a single burst.
+        File.WriteAllText(scriptPath, """
+            #!/bin/sh
+            printf 'greeting\nContent-Length: 9\r\n\r\n{"ok":1}\nTAIL'
+            """);
+
+        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh")
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add(scriptPath);
+
+        using var proc = new ManagedProcess(psi, timeoutMs: 5_000, maxStderrBytes: 65_536, CancellationToken.None);
+        proc.ReadLine(2_000).Should().Be("greeting");
+
+        var frame = proc.ReadFrame(2_000);
+        frame.Should().NotBeNull();
+        System.Text.Encoding.UTF8.GetString(frame!).Should().Be("{\"ok\":1}\n");
+
+        var tail = proc.ReadBytes(16);
+        System.Text.Encoding.UTF8.GetString(tail).Should().Be("TAIL");
+
+        var exit = proc.WaitExit(2_000);
+        exit.ExitCode.Should().Be(0);
+    }
+
+    [Test]
     public async Task HelpListsAllVNextSubcommands()
     {
         var help = await RunAsync("--help");

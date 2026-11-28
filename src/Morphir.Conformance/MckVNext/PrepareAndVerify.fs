@@ -482,44 +482,48 @@ module MckComparators =
         with :? JsonException as ex ->
             Error $"Expected IR payload is not valid JSON: {ex.Message}"
 
+    let private encodeIonAtom (text: string) : string =
+        $"{text.Length}:{text};"
+
+    let private encodeIonSymbol (sym: IonSymbol) : string =
+        match sym with
+        | IonSymbol.Zero -> "Z;"
+        | IonSymbol.Text s -> "T" + encodeIonAtom s
+
     let rec private canonicalIonKey (value: IonValue) : string =
         let ann =
-            value.Annotations
-            |> List.map (function
-                | IonSymbol.Text s -> s
-                | IonSymbol.Zero -> "$0")
-            |> fun items -> String.Join("::", items)
+            $"A{value.Annotations.Length}:"
+            + String.Concat(value.Annotations |> List.map encodeIonSymbol)
 
         let body =
             match value.Data with
-            | IonData.Null nt -> $"null.{nt}"
-            | IonData.Bool b -> if b then "true" else "false"
-            | IonData.Int i -> i.ToString(CultureInfo.InvariantCulture)
-            | IonData.Float f -> BitConverter.DoubleToInt64Bits(f.Value).ToString(CultureInfo.InvariantCulture)
-            | IonData.Decimal d -> $"{d.Coefficient}e{-d.Scale}:{d.IsNegativeZero}"
-            | IonData.Timestamp t -> t.Text
-            | IonData.Symbol(IonSymbol.Text s) -> $"'{s}'"
-            | IonData.Symbol IonSymbol.Zero -> "$0"
-            | IonData.String s -> $"\"{s}\""
-            | IonData.Clob bs -> "clob:" + Convert.ToHexStringLower bs
-            | IonData.Blob bs -> "blob:" + Convert.ToHexStringLower bs
-            | IonData.List items -> "[" + String.Join(",", items |> List.map canonicalIonKey) + "]"
-            | IonData.Sexp items -> "(" + String.Join(" ", items |> List.map canonicalIonKey) + ")"
+            | IonData.Null nt -> $"N:{nt};"
+            | IonData.Bool b -> if b then "B:1;" else "B:0;"
+            | IonData.Int i -> $"I:{i.ToString(CultureInfo.InvariantCulture)};"
+            | IonData.Float f -> $"F:{BitConverter.DoubleToInt64Bits(f.Value).ToString(CultureInfo.InvariantCulture)};"
+            | IonData.Decimal d ->
+                $"D:{d.Coefficient.ToString(CultureInfo.InvariantCulture)}:{d.Scale.ToString(CultureInfo.InvariantCulture)}:{if d.IsNegativeZero then 1 else 0};"
+            | IonData.Timestamp t -> "TS:" + encodeIonAtom t.Text
+            | IonData.Symbol s -> "SY:" + encodeIonSymbol s
+            | IonData.String s -> "ST:" + encodeIonAtom s
+            | IonData.Clob bs -> $"CL:{bs.Length}:{Convert.ToHexStringLower bs};"
+            | IonData.Blob bs -> $"BL:{bs.Length}:{Convert.ToHexStringLower bs};"
+            | IonData.List items ->
+                $"LI:{items.Length}:" + String.Concat(items |> List.map canonicalIonKey) + ";"
+            | IonData.Sexp items ->
+                $"SE:{items.Length}:" + String.Concat(items |> List.map canonicalIonKey) + ";"
             | IonData.Struct fields ->
                 let sorted =
                     fields
-                    |> List.map (fun (k, v) ->
-                        let ks =
-                            match k with
-                            | IonSymbol.Text s -> s
-                            | IonSymbol.Zero -> "$0"
+                    |> List.map (fun (k, v) -> encodeIonSymbol k, canonicalIonKey v)
+                    |> List.sortWith (fun (k1, v1) (k2, v2) ->
+                        let c = StringComparer.Ordinal.Compare(k1, k2)
+                        if c <> 0 then c else StringComparer.Ordinal.Compare(v1, v2))
+                    |> List.map (fun (k, v) -> k + v)
 
-                        $"{ks}:{canonicalIonKey v}")
-                    |> List.sortWith (fun a b -> StringComparer.Ordinal.Compare(a, b))
+                $"SR:{sorted.Length}:" + String.Concat sorted + ";"
 
-                "{" + String.Join(",", sorted) + "}"
-
-        if String.IsNullOrEmpty ann then body else $"{ann}::{body}"
+        ann + body
 
     let rec private canonicalizeIon (value: IonValue) : IonValue =
         let data =
@@ -531,17 +535,7 @@ module MckComparators =
                     fields
                     |> List.map (fun (k, v) -> k, canonicalizeIon v)
                     |> List.sortWith (fun (k1, v1) (k2, v2) ->
-                        let s1 =
-                            match k1 with
-                            | IonSymbol.Text s -> s
-                            | IonSymbol.Zero -> ""
-
-                        let s2 =
-                            match k2 with
-                            | IonSymbol.Text s -> s
-                            | IonSymbol.Zero -> ""
-
-                        let c = StringComparer.Ordinal.Compare(s1, s2)
+                        let c = StringComparer.Ordinal.Compare(encodeIonSymbol k1, encodeIonSymbol k2)
 
                         if c <> 0 then
                             c

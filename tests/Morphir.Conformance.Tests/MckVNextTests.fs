@@ -598,6 +598,8 @@ ef bb bf 7b 7d
 
             testCase "ion and ir-semantic comparators handle structural equivalence and detect real differences" (fun () ->
                 Expect.isOk (MckComparators.compareIon (Encoding.UTF8.GetBytes "{a: 1, b: 2}") (Encoding.UTF8.GetBytes "{b: 2, a: 1}")) "Ion struct order ignored"
+                Expect.isOk (MckComparators.compareIon (Encoding.UTF8.GetBytes "{a: 0, a: 0e0}") (Encoding.UTF8.GetBytes "{a: 0e0, a: 0}")) "Ion repeated field with distinct types (int 0 vs float 0e0) orders deterministically"
+                Expect.isOk (MckComparators.compareIon (Encoding.UTF8.GetBytes "{a: 0, a: 0d0}") (Encoding.UTF8.GetBytes "{a: 0d0, a: 0}")) "Ion repeated field with int 0 vs decimal 0d0 orders deterministically"
                 Expect.isError (MckComparators.compareIon (Encoding.UTF8.GetBytes "{a: 1}") (Encoding.UTF8.GetBytes "{a: 2}")) "Ion diff detected"
 
                 // Obtain canonical v4 Morphir IR from the shared FixtureCatalog and GuestKitFakeGuest mothers (rule R13).

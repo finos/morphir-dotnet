@@ -460,10 +460,99 @@ public sealed class ConfinedSandbox(string root)
 /// <summary>Result of waiting for a spawned child process.</summary>
 public sealed record ProcessExitResult(int ExitCode, string Stdout, string Stderr, bool TimedOut);
 
+/// <summary>Single shared buffered reader over a child process stdout pipe for mixed line, frame, byte, and drain reads.</summary>
+internal sealed class BufferedPipeStream(Stream inner) : Stream
+{
+    private readonly byte[] _buffer = new byte[4096];
+    private int _pos;
+    private int _len;
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+    public override void Flush() { }
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    public override int Read(byte[] buffer, int offset, int count) =>
+        ReadAsync(buffer.AsMemory(offset, count), CancellationToken.None).AsTask().GetAwaiter().GetResult();
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> destination, CancellationToken cancellationToken = default)
+    {
+        if (destination.Length == 0)
+            return 0;
+
+        if (_pos < _len)
+        {
+            var available = Math.Min(destination.Length, _len - _pos);
+            _buffer.AsMemory(_pos, available).CopyTo(destination);
+            _pos += available;
+            return available;
+        }
+
+        if (destination.Length >= _buffer.Length)
+            return await inner.ReadAsync(destination, cancellationToken).ConfigureAwait(false);
+
+        var read = await inner.ReadAsync(_buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+        if (read == 0)
+            return 0;
+
+        _pos = 0;
+        _len = read;
+        var count = Math.Min(destination.Length, _len);
+        _buffer.AsMemory(0, count).CopyTo(destination);
+        _pos = count;
+        return count;
+    }
+
+    public async Task<string?> ReadLineUtf8Async(CancellationToken cancellationToken)
+    {
+        using var line = new MemoryStream();
+        while (true)
+        {
+            if (_pos == _len)
+            {
+                var read = await inner.ReadAsync(_buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    if (line.Length == 0)
+                        return null;
+                    break;
+                }
+
+                _pos = 0;
+                _len = read;
+            }
+
+            var nlIndex = Array.IndexOf(_buffer, (byte)'\n', _pos, _len - _pos);
+            if (nlIndex >= 0)
+            {
+                var chunkLen = nlIndex - _pos;
+                if (chunkLen > 0)
+                    line.Write(_buffer, _pos, chunkLen);
+                _pos = nlIndex + 1;
+                break;
+            }
+
+            line.Write(_buffer, _pos, _len - _pos);
+            _pos = _len;
+        }
+
+        var bytes = line.ToArray();
+        var effectiveLen = bytes.Length > 0 && bytes[^1] == (byte)'\r' ? bytes.Length - 1 : bytes.Length;
+        return Encoding.UTF8.GetString(bytes, 0, effectiveLen);
+    }
+}
+
 /// <summary>Bounded, no-shell managed subprocess with stderr cap, deadlines, and process-tree cleanup.</summary>
 public sealed class ManagedProcess : IDisposable
 {
     private readonly Process _process;
+    private readonly BufferedPipeStream _stdout;
     private readonly int _timeoutMs;
     private readonly int _maxStderrBytes;
     private readonly CancellationToken _ct;
@@ -478,11 +567,12 @@ public sealed class ManagedProcess : IDisposable
         _maxStderrBytes = maxStderrBytes;
         _ct = ct;
         _process = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start process '{psi.FileName}'.");
+        _stdout = new BufferedPipeStream(_process.StandardOutput.BaseStream);
         _stderrPump = Task.Run(PumpStderrAsync);
     }
 
     public Stream StdinStream => _process.StandardInput.BaseStream;
-    public Stream StdoutStream => _process.StandardOutput.BaseStream;
+    public Stream StdoutStream => _stdout;
     public bool HasExited => _process.HasExited;
 
     private async Task PumpStderrAsync()
@@ -531,7 +621,7 @@ public sealed class ManagedProcess : IDisposable
         cts.CancelAfter(timeoutMs ?? _timeoutMs);
         try
         {
-            return _process.StandardOutput.ReadLineAsync(cts.Token).AsTask().GetAwaiter().GetResult();
+            return _stdout.ReadLineUtf8Async(cts.Token).GetAwaiter().GetResult();
         }
         catch (OperationCanceledException) when (!_ct.IsCancellationRequested)
         {
@@ -561,7 +651,7 @@ public sealed class ManagedProcess : IDisposable
         cts.CancelAfter(timeoutMs ?? _timeoutMs);
         try
         {
-            var frame = ContentLengthFraming.ReadAsync(_process.StandardOutput.BaseStream, cts.Token).GetAwaiter().GetResult();
+            var frame = ContentLengthFraming.ReadAsync(_stdout, cts.Token).GetAwaiter().GetResult();
             return frame.Match<byte[]?>(
                 body => body,
                 () => null,
@@ -602,7 +692,7 @@ public sealed class ManagedProcess : IDisposable
         cts.CancelAfter(_timeoutMs);
         try
         {
-            var read = _process.StandardOutput.BaseStream.ReadAsync(buf.AsMemory(0, cap), cts.Token).AsTask().GetAwaiter().GetResult();
+            var read = _stdout.ReadAsync(buf.AsMemory(0, cap), cts.Token).AsTask().GetAwaiter().GetResult();
             return read == cap ? buf : buf[..read];
         }
         catch (OperationCanceledException) when (!_ct.IsCancellationRequested)
@@ -627,22 +717,20 @@ public sealed class ManagedProcess : IDisposable
 
     private async Task<string> DrainRemainingStdoutAsync()
     {
-        const int MaxCapturedChars = 16 * 1024 * 1024;
-        var sb = new StringBuilder();
-        var buf = new char[4096];
+        const int MaxCapturedBytes = 16 * 1024 * 1024;
+        using var captured = new MemoryStream();
+        var buf = new byte[4096];
         try
         {
             while (true)
             {
-                var read = await _process.StandardOutput.ReadAsync(buf, 0, buf.Length).ConfigureAwait(false);
+                var read = await _stdout.ReadAsync(buf.AsMemory(), CancellationToken.None).ConfigureAwait(false);
                 if (read == 0)
                     break;
 
-                if (sb.Length < MaxCapturedChars)
-                {
-                    var toAppend = Math.Min(read, MaxCapturedChars - sb.Length);
-                    sb.Append(buf, 0, toAppend);
-                }
+                var remaining = MaxCapturedBytes - (int)captured.Length;
+                if (remaining > 0)
+                    captured.Write(buf, 0, Math.Min(read, remaining));
             }
         }
         catch
@@ -650,7 +738,7 @@ public sealed class ManagedProcess : IDisposable
             // pipe closed on process termination
         }
 
-        return sb.ToString();
+        return Encoding.UTF8.GetString(captured.ToArray());
     }
 
     public ProcessExitResult WaitExit(int? overrideTimeoutMs = null)
