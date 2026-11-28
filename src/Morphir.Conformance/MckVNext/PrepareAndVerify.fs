@@ -297,7 +297,7 @@ module MckComparators =
     let private hasNonEmptyAttributes (fields: (string * IrJson) list) : bool =
         fields
         |> List.exists (fun (k, v) ->
-            k = "attributes"
+            (k = "attributes" || k = "attrs")
             && match v with
                | JObject []
                | JNull -> false
@@ -318,7 +318,8 @@ module MckComparators =
 
             let onlyKnown =
                 fields
-                |> List.forall (fun (k, _) -> k = "fqname" || k = "typeName" || k = "args" || k = "typeParams" || k = "attributes")
+                |> List.forall (fun (k, _) ->
+                    k = "fqname" || k = "typeName" || k = "args" || k = "typeParams" || k = "attributes" || k = "attrs")
 
             let argsOpt =
                 let mutable valid = true
@@ -497,28 +498,32 @@ module MckComparators =
                         let normalized =
                             unwrappedMembers
                             |> List.map (fun (k, v) ->
-                                let cv =
+                                let outKey, cv =
                                     match isV3, k, v with
                                     | false, "outputType", _ ->
-                                        match v with
-                                        | JString s -> JString(normalizeIrFqName s)
-                                        | other -> canonicalIr isV3 other
-                                    | false, "inputTypes", JArray [] -> JArray []
+                                        let norm =
+                                            match v with
+                                            | JString s -> JString(normalizeIrFqName s)
+                                            | other -> canonicalIr isV3 other
+
+                                        k, norm
+                                    | false, "inputTypes", JArray [] -> k, JArray []
                                     | false, "inputTypes", JObject inputs ->
                                         // Preserve v4 parameter order from document member order; never sort parameters alphabetically.
+                                        k,
                                         JArray(
                                             inputs
                                             |> List.map (fun (name, tpe) -> JArray [ JString name; canonicalIr isV3 tpe ])
                                         )
                                     | false, "DocumentLiteral", _ ->
                                         // Stop IR-specific rewrites at DocumentLiteral data boundaries.
-                                        canonicalJsonOnly v
-                                    | false, "attributes", JObject attrFields when
+                                        k, canonicalJsonOnly v
+                                    | false, ("attributes" | "attrs"), JObject attrFields when
                                         attrFields
                                         |> List.forall (fun (ak, _) -> ak = "source" || ak = "constraints" || ak = "extensions")
                                         ->
-                                        // Stop IR-specific rewrites at v4 node attribute payloads (source/constraints/extensions).
-                                        canonicalJsonOnly v
+                                        // Stop IR-specific rewrites at v4 node attribute payloads (source/constraints/extensions) under both `attributes` and `attrs`.
+                                        "attributes", canonicalJsonOnly v
                                     | true, "distribution", JArray [ JString tag; pkgName; JArray deps; pkgBody ] when
                                         (String.Equals(tag, "Library", StringComparison.OrdinalIgnoreCase)
                                          || String.Equals(tag, "Specs", StringComparison.OrdinalIgnoreCase))
@@ -538,7 +543,7 @@ module MckComparators =
 
                                                 StringComparer.Ordinal.Compare(keyOf a, keyOf b))
 
-                                        JArray [ JString tag; canonicalIr true pkgName; JArray sortedDeps; canonicalIr true pkgBody ]
+                                        k, JArray [ JString tag; canonicalIr true pkgName; JArray sortedDeps; canonicalIr true pkgBody ]
                                     | true, ("modules" | "types" | "values"), JArray entries when
                                         entries
                                         |> List.forall (function
@@ -556,10 +561,10 @@ module MckComparators =
 
                                                 StringComparer.Ordinal.Compare(keyOf a, keyOf b))
 
-                                        JArray sorted
-                                    | _ -> canonicalIr isV3 v
+                                        k, JArray sorted
+                                    | _ -> k, canonicalIr isV3 v
 
-                                k, cv)
+                                outKey, cv)
                             |> List.sortWith (fun (a, _) (b, _) -> StringComparer.Ordinal.Compare(a, b))
 
                         JObject normalized

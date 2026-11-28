@@ -149,7 +149,7 @@ module private V4IrNodeMother =
                 ]
         )
 
-    let standaloneExpressionBodyWithConstraint (constraintPayload: JsonValue) =
+    let standaloneExpressionBodyWithConstraint (attrKey: string) (constraintPayload: JsonValue) =
         toUtf8 (
             obj
                 [
@@ -164,7 +164,7 @@ module private V4IrNodeMother =
                                     obj
                                         [
                                             "fqname", str (CanonicalNames.fqNameToString sdkIntFq)
-                                            "attributes", obj [ "constraints", obj [ "x", constraintPayload ] ]
+                                            attrKey, obj [ "constraints", obj [ "x", constraintPayload ] ]
                                         ]
                                 ]
                             "body", JsonValue.Number "1"
@@ -788,20 +788,34 @@ let prepareVerifyAndRenderTests =
                     (MckComparators.compareIrSemanticForNode (Some "4") (Some "Path") (V4IrNodeMother.canonicalPath "foo-bar") (V4IrNodeMother.legacyName [ "foo"; "bar" ]))
                     "explicit Path node strictly rejects 1-segment vs 2-segment path"
 
-                // Standalone v4 ValueDefinition preserves arbitrary attribute constraint data without IR reference rewriting
+                // Standalone v4 ValueDefinition preserves arbitrary attribute constraint data under both `attributes` and `attrs`
                 let defConstraintObj =
-                    V4IrNodeMother.standaloneExpressionBodyWithConstraint (obj [ "Reference", str (CanonicalNames.fqNameToString V4IrNodeMother.sdkBoolFq) ])
+                    V4IrNodeMother.standaloneExpressionBodyWithConstraint "attributes" (obj [ "Reference", str (CanonicalNames.fqNameToString V4IrNodeMother.sdkBoolFq) ])
 
                 let defConstraintStr =
-                    V4IrNodeMother.standaloneExpressionBodyWithConstraint (str (CanonicalNames.fqNameToString V4IrNodeMother.sdkBoolFq))
+                    V4IrNodeMother.standaloneExpressionBodyWithConstraint "attributes" (str (CanonicalNames.fqNameToString V4IrNodeMother.sdkBoolFq))
+
+                let defAttrsAliasObj =
+                    V4IrNodeMother.standaloneExpressionBodyWithConstraint "attrs" (obj [ "Reference", str (CanonicalNames.fqNameToString V4IrNodeMother.sdkBoolFq) ])
+
+                let defAttrsAliasStr =
+                    V4IrNodeMother.standaloneExpressionBodyWithConstraint "attrs" (str (CanonicalNames.fqNameToString V4IrNodeMother.sdkBoolFq))
 
                 Expect.isOk
                     (MckComparators.compareIrSemanticForNode (Some "4") (Some "ValueDefinition") defConstraintObj defConstraintObj)
                     "standalone ValueDefinition matches itself"
 
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "ValueDefinition") defConstraintObj defAttrsAliasObj)
+                    "standalone ValueDefinition treats attrs alias equivalently to attributes"
+
                 Expect.isError
                     (MckComparators.compareIrSemanticForNode (Some "4") (Some "ValueDefinition") defConstraintObj defConstraintStr)
                     "standalone ValueDefinition must not rewrite Reference objects inside attributes.constraints"
+
+                Expect.isError
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "ValueDefinition") defAttrsAliasObj defAttrsAliasStr)
+                    "standalone ValueDefinition must not rewrite Reference objects inside attrs.constraints"
 
                 // v4 inputTypes must preserve parameter order (x, y != y, x), while empty [] equals empty {}
                 let paramsXY = V4IrNodeMother.inputTypesMap [ "x", V4IrNodeMother.sdkIntFq; "y", V4IrNodeMother.sdkBoolFq ]

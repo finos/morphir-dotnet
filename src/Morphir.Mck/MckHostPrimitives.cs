@@ -250,7 +250,7 @@ public sealed class MckCaseHost : IDisposable
                 if (string.IsNullOrWhiteSpace(target.PathOrNull))
                     throw new InvalidOperationException("WASM target requires a module path.");
 
-                var wasmSession = WasmMepDriverSession.Open(target.PathOrNull, CreateSandbox().Root, effectiveTimeout, _ct);
+                var wasmSession = WasmMepDriverSession.Open(target.PathOrNull, CreateSandbox().Root, effectiveTimeout, _ct, _scriptDeadlineCt);
                 _mepSessions.Add(wasmSession);
                 return wasmSession;
             });
@@ -1003,18 +1003,29 @@ internal sealed class WasmMepDriverSession : IMckMepSession
     private readonly WasmChannel _channel;
     private readonly int _timeoutMs;
     private readonly CancellationToken _ct;
+    private readonly CancellationToken _scriptDeadlineCt;
     private long _nextId;
     private bool _closed;
 
-    private WasmMepDriverSession(WasmChannel channel, int timeoutMs, CancellationToken ct)
+    private WasmMepDriverSession(WasmChannel channel, int timeoutMs, CancellationToken ct, CancellationToken scriptDeadlineCt)
     {
         _channel = channel;
         _timeoutMs = timeoutMs;
         _ct = ct;
+        _scriptDeadlineCt = scriptDeadlineCt;
     }
 
-    public static WasmMepDriverSession Open(string wasmFilePath, string sandboxRoot, int timeoutMs, CancellationToken ct)
+    public static WasmMepDriverSession Open(
+        string wasmFilePath,
+        string sandboxRoot,
+        int timeoutMs,
+        CancellationToken ct,
+        CancellationToken scriptDeadlineCt = default)
     {
+        if (scriptDeadlineCt.IsCancellationRequested)
+            throw new MckDriverTimeoutException("WASM MEP session open exceeded script deadline.");
+        ct.ThrowIfCancellationRequested();
+
         var fullPath = Path.GetFullPath(wasmFilePath);
         if (!File.Exists(fullPath))
             throw new FileNotFoundException($"WASM module '{fullPath}' does not exist.", fullPath);
@@ -1045,14 +1056,17 @@ internal sealed class WasmMepDriverSession : IMckMepSession
             _ => throw new InvalidOperationException("Unexpected WASM channel opening outcome."),
         };
 
-        return new WasmMepDriverSession(channel, timeoutMs, ct);
+        return new WasmMepDriverSession(channel, timeoutMs, ct, scriptDeadlineCt);
     }
 
     public string Request(string method, string paramsJson)
     {
+        if (_scriptDeadlineCt.IsCancellationRequested)
+            throw new MckDriverTimeoutException($"WASM MEP request '{method}' exceeded script deadline.");
+
         var id = Interlocked.Increment(ref _nextId);
         var body = StdioMepDriverSession.BuildJsonRpcRequest(id, method, paramsJson);
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct, _scriptDeadlineCt);
         cts.CancelAfter(_timeoutMs);
         try
         {
@@ -1062,16 +1076,28 @@ internal sealed class WasmMepDriverSession : IMckMepSession
         }
         catch (OperationCanceledException) when (!_ct.IsCancellationRequested)
         {
-            throw new MckDriverTimeoutException($"WASM MEP request '{method}' exceeded timeout of {_timeoutMs} ms.");
+            var reason = _scriptDeadlineCt.IsCancellationRequested ? "script deadline" : $"timeout of {_timeoutMs} ms";
+            throw new MckDriverTimeoutException($"WASM MEP request '{method}' exceeded {reason}.");
         }
     }
 
     public void Notify(string method, string paramsJson)
     {
+        if (_scriptDeadlineCt.IsCancellationRequested)
+            throw new MckDriverTimeoutException($"WASM MEP notification '{method}' exceeded script deadline.");
+
         var body = StdioMepDriverSession.BuildJsonRpcNotification(method, paramsJson);
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct, _scriptDeadlineCt);
         cts.CancelAfter(_timeoutMs);
-        _channel.NotifyAsync(method, body, cts.Token).GetAwaiter().GetResult();
+        try
+        {
+            _channel.NotifyAsync(method, body, cts.Token).GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException) when (!_ct.IsCancellationRequested)
+        {
+            var reason = _scriptDeadlineCt.IsCancellationRequested ? "script deadline" : $"timeout of {_timeoutMs} ms";
+            throw new MckDriverTimeoutException($"WASM MEP notification '{method}' exceeded {reason}.");
+        }
     }
 
     public MepCloseResult Close(int graceMs)

@@ -414,6 +414,14 @@ public sealed class MckVNextCommandTests
 
         Action act = () => host.ConnectMep(libTarget, 1_000);
         act.Should().Throw<InvalidOperationException>().WithMessage("*library-binding*");
+
+        // WASM MEP sessions must honor the bound script deadline token even if the caller token is not cancelled
+        using var expiredDeadline = new CancellationTokenSource();
+        expiredDeadline.Cancel();
+        host.BindScriptDeadline(expiredDeadline.Token);
+        var wasmTarget = TargetIdentity.Create(TargetKind.WasmModule, "guest", sb.PathOf("guest.wasm"), []);
+        Action wasmAct = () => host.ConnectMep(wasmTarget, 60_000);
+        wasmAct.Should().Throw<MckDriverTimeoutException>().WithMessage("*script deadline*");
     }
 
     [Test]
