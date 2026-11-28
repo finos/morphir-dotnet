@@ -31,6 +31,11 @@
           "TUnit.Engine": "1.85.0"
         }
       },
+      "Acornima": {
+        "type": "Transitive",
+        "resolved": "1.9.1",
+        "contentHash": "8dzVWz1AMyCaHq1DRU+qjNGd6jZyc4BgUBhl0qqdG0y+C02f2JASQaobF+O6A9vrW2QZL5Kx2q6V/KP3Q2LU+A=="
+      },
       "Cucumber.Messages": {
         "type": "Transitive",
         "resolved": "29.0.1",
@@ -134,7 +139,10 @@
       "morphir-mck": {
         "type": "Project",
         "dependencies": {
+          "Jint": "[4.18.1, )",
           "Morphir.Conformance": "[1.0.0, )",
+          "Morphir.Extensions.Wasm": "[1.0.0, )",
+          "Morphir.Mep": "[1.0.0, )",
           "Morphir.Models": "[1.0.0, )",
           "Morphir.Toolchain.IO": "[1.0.0, )",
           "System.CommandLine": "[2.0.15, )"
@@ -150,20 +158,47 @@
       "morphir.conformance": {
         "type": "Project",
         "dependencies": {
+          "CsToml": "[1.8.6, )",
           "FSharp.Core": "[10.1.403, )",
           "Gherkin": "[35.1.0, )",
           "JsonSchema.Net": "[8.0.5, )",
+          "Markdig": "[1.6.0, )",
           "Morphir.Compilation": "[1.0.0, )",
+          "Morphir.Ion": "[1.0.0, )",
           "Morphir.Mep": "[1.0.0, )"
         }
       },
       "morphir.conformance.fakeworker": {
         "type": "Project"
       },
+      "morphir.extensions.wasm": {
+        "type": "Project",
+        "dependencies": {
+          "Morphir.Mep": "[1.0.0, )",
+          "Wasmtime": "[50.0.1, )"
+        }
+      },
       "morphir.files": {
         "type": "Project",
         "dependencies": {
           "FSharp.Core": "[10.1.403, )"
+        }
+      },
+      "morphir.ion": {
+        "type": "Project",
+        "dependencies": {
+          "Eleven19.IonDotnet": "[0.1.4, )",
+          "FSharp.Core": "[10.1.403, )",
+          "Morphir.Files": "[1.0.0, )",
+          "Morphir.IR.Pipeline": "[1.0.0, )",
+          "Morphir.Models": "[1.0.0, )"
+        }
+      },
+      "morphir.ir.pipeline": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[10.1.403, )",
+          "Morphir.Files": "[1.0.0, )"
         }
       },
       "morphir.mep": {
@@ -221,6 +256,12 @@
           "System.IO.Hashing": "10.0.11"
         }
       },
+      "Eleven19.IonDotnet": {
+        "type": "CentralTransitive",
+        "requested": "[0.1.4, )",
+        "resolved": "0.1.4",
+        "contentHash": "3kI2OE1a2XY/so02kTtpXoma4AAgSFmFjW5L9nRGLUbUarOdAZEWBAE5KRHpdPErLXszpznegwqQgQtEAL4/ZA=="
+      },
       "FSharp.Core": {
         "type": "CentralTransitive",
         "requested": "[10.1.403, )",
@@ -234,6 +275,15 @@
         "contentHash": "2eHlz7CQ7uNUsFTveswt9W7p50tN0lpBHeaz4XJ9+/nMGErOkd7fgzjXtzgrkCWQCqF9US8O3tBd81aIP603nA==",
         "dependencies": {
           "Cucumber.Messages": "29.0.1"
+        }
+      },
+      "Jint": {
+        "type": "CentralTransitive",
+        "requested": "[4.18.1, )",
+        "resolved": "4.18.1",
+        "contentHash": "fNUiVAyVQnCZYfa6rbesGHSRViwO3dG62LwUjqE/OqDX3GnSC1z64WHttZQ9CII/vB2W/xVQkZ7yz+p95okysg==",
+        "dependencies": {
+          "Acornima": "1.9.1"
         }
       },
       "Json.More.Net": {
@@ -261,6 +311,12 @@
           "JsonPointer.Net": "6.0.1"
         }
       },
+      "Markdig": {
+        "type": "CentralTransitive",
+        "requested": "[1.6.0, )",
+        "resolved": "1.6.0",
+        "contentHash": "rJEpDfPM8wrfXUgkNejjg2bJN9bciy44uVyRwKUI+92CnSmbaLeJTLPYcCdvgM4RFsKrhs8d2H2hO78yZpMl3g=="
+      },
       "Microsoft.Testing.Extensions.CodeCoverage": {
         "type": "CentralTransitive",
         "requested": "[18.12.0, )",
@@ -284,6 +340,12 @@
         "requested": "[2.0.15, )",
         "resolved": "2.0.15",
         "contentHash": "zsnY7Ex2dPmbS/Nrg5RUKJFCEMbHeP9TdzmTJrsNh59mgr8ulba1SHmE1SVgmVqivvr79kV1GAlInC44F4ggEg=="
+      },
+      "Wasmtime": {
+        "type": "CentralTransitive",
+        "requested": "[50.0.1, )",
+        "resolved": "50.0.1",
+        "contentHash": "YLMAwzmjCkpsA2dPzO91tcG12PTO2tt6eQw1pcMwMTujHpcn2RlPmvF8id++5V+3gI/qTkI/aWPnrwaeaXCyhA=="
       },
       "YamlDotNet": {
         "type": "CentralTransitive",

@@ -1,0 +1,642 @@
+// Copyright 2026 FINOS
+// SPDX-License-Identifier: Apache-2.0
+module Morphir.Conformance.Tests.MckVNextTests
+
+open System
+open System.IO
+open System.Text
+open System.Text.Json
+open Expecto
+open Morphir.Conformance.MckVNext
+open Morphir.TestSupport
+
+let private withSandbox (f: TestSandbox -> unit) =
+    use sandbox = TestSandbox.Create("mck-vnext-tests-")
+    f sandbox
+
+let private validGroupedMck =
+    """#!markdown
+
+# IR Value Spelling Fixtures
+
+This file exercises grouped cases, `#!defaults`, `#!markdown` prose with blank
+lines and non-executable code fences, and optional `#!end` spacing.
+
+```json
+{ "note": "This code fence inside #!markdown MUST NOT become a case input." }
+```
+
+#!defaults
+requires = ["ir.codec.v4.json.single.value", "ir.codec.v4.ion.single.value"]
+op = "ir.canonical"
+node = "Value"
+
+#!case values-0002 Variable spelling
+
+A bare variable reference in v4 IR.
+
+#!in value.ion
+x
+#!end
+
+#!expect canonical.json --compare exact
+{ "Variable": "x" }
+#!end
+
+#!case values-0011 Boolean literal
+#!in value.ion
+true
+#!expect canonical.json --compare json
+{ "Literal": { "BoolLiteral": true } }
+"""
+
+let private validBinaryAndExactMck =
+    """#!case values-0099 Reject UTF-8 BOM and preserve exact bytes
+
+#!meta
+requires = ["ir.codec.v4.json.single.value"]
+op = "ir.decode"
+
+#!in bom-empty.json --encoding hex
+ef bb bf 7b 7d
+#!end
+
+#!in no-newline.json --no-eof-newline
+{"Variable":"x"}
+#!end
+
+#!in windows.yaml --eol crlf
+Variable: x
+#!end
+
+#!in external.bin --ref assets/sample.bin
+
+#!expect trailing-blank.txt --compare exact
+line-1
+
+#!end
+
+#!expect diagnostic.json --compare diagnostic
+{ "code": "invalid_utf8_bom", "stage": "syntax" }
+#!end
+"""
+
+let private validShebangAndCustomEndMck =
+    """#!case py-0001 Shebang pass-through and custom end marker
+
+#!meta
+requires = ["ext.frontend.ir.feature.values.bool"]
+driver = "drivers/mep-compile.js"
+
+#!in project/main.py
+#!/usr/bin/env python3
+def always() -> bool:
+    return True
+#!end
+
+#!in project/literal-directives.txt --end END_LITERAL
+#!in this is literal payload text
+#!expect also literal text
+END_LITERAL
+
+#!expect ir.json --compare ir-semantic
+{ "formatVersion": 4 }
+#!end
+"""
+
+[<Tests>]
+let parserAndCheckTests =
+    testList
+        "MckVNext.Parser"
+        [
+            testCase "parses grouped cases, defaults, non-executable markdown, and optional #!end" (fun () ->
+                let parsed = MckParser.parseBytes "01-grouped-ir-cases.mck" (Encoding.UTF8.GetBytes validGroupedMck)
+
+                match parsed with
+                | Error errs -> failtest $"Expected Ok, got errors: {errs}"
+                | Ok file ->
+                    Expect.isSome file.Description "file-level #!markdown is stored"
+                    Expect.equal file.Cases.Length 2 "two cases parsed, code fence in markdown ignored"
+                    let c1 = file.Cases[0]
+                    Expect.equal c1.Id "values-0002" "case 1 id"
+                    Expect.equal c1.Title "Variable spelling" "case 1 title"
+                    Expect.equal c1.Description (Some "A bare variable reference in v4 IR.") "prose trimmed"
+                    Expect.equal c1.Meta.Requires.Length 2 "inherits defaults requires"
+                    Expect.equal c1.Meta.Operation (Some "ir.canonical") "inherits op"
+                    Expect.equal c1.Inputs.Length 1 "one input"
+                    Expect.equal c1.Expectations.Length 1 "one expectation"
+                    Expect.equal c1.Expectations[0].Compare (Some CompareMode.Exact) "compare exact"
+                    let c2 = file.Cases[1]
+                    Expect.equal c2.Id "values-0011" "case 2 id"
+                    Expect.equal c2.Expectations[0].Compare (Some CompareMode.Json) "compare json")
+
+            testCase "materializes hex, no-eof-newline, crlf, --ref, and trailing blank line verbatim" (fun () ->
+                withSandbox (fun sb ->
+                    let assetsDir = Path.Combine(sb.Root, "assets")
+                    Directory.CreateDirectory assetsDir |> ignore
+                    let binBytes = [| 0x00uy; 0x01uy; 0xFFuy; 0x42uy |]
+                    File.WriteAllBytes(Path.Combine(assetsDir, "sample.bin"), binBytes)
+                    let mckPath = Path.Combine(sb.Root, "02-binary-and-exact.mck")
+                    File.WriteAllText(mckPath, validBinaryAndExactMck, UTF8Encoding false)
+
+                    match MckParser.loadAndCheckKit (sb.Root, null) with
+                    | Error errs -> failtest $"Expected valid kit, got: {errs}"
+                    | Ok kit ->
+                        let c = kit.AllCases[0]
+                        let mat (block: PayloadBlock) =
+                            match MckParser.materializePayloadBytes kit.KitRoot block with
+                            | Ok bs -> bs
+                            | Error msg -> failtest msg
+
+                        Expect.equal (mat c.Inputs[0]) [| 0xEFuy; 0xBBuy; 0xBFuy; 0x7Buy; 0x7Duy |] "inline hex bytes"
+                        Expect.equal (Encoding.UTF8.GetString(mat c.Inputs[1])) "{\"Variable\":\"x\"}" "no-eof-newline"
+                        Expect.equal (Encoding.UTF8.GetString(mat c.Inputs[2])) "Variable: x\r\n" "crlf line ending"
+                        Expect.equal (mat c.Inputs[3]) binBytes "external ref bytes"
+                        Expect.equal (Encoding.UTF8.GetString(mat c.Expectations[0])) "line-1\n\n" "trailing blank line preserved"))
+
+            testCase "preserves Unix shebang and custom --end terminator verbatim" (fun () ->
+                match MckParser.parseBytes "03-shebang.mck" (Encoding.UTF8.GetBytes validShebangAndCustomEndMck) with
+                | Error errs -> failtest $"Expected Ok, got: {errs}"
+                | Ok file ->
+                    let c = file.Cases[0]
+                    Expect.equal c.Inputs.Length 2 "two inputs"
+
+                    match c.Inputs[0].Source with
+                    | PayloadSource.Inline text ->
+                        Expect.stringStarts text "#!/usr/bin/env python3\n" "shebang preserved"
+                    | PayloadSource.ExternalRef _ -> failtest "expected inline"
+
+                    match c.Inputs[1].Source with
+                    | PayloadSource.Inline text ->
+                        Expect.equal text "#!in this is literal payload text\n#!expect also literal text\n" "custom end preserves directives"
+                    | PayloadSource.ExternalRef _ -> failtest "expected inline")
+
+            testCase "rejects all negative syntax and kit integrity cases with exact codes" (fun () ->
+                let expectParseError (name: string) (expectedCode: string) (content: string) =
+                    match MckParser.parseBytes name (Encoding.UTF8.GetBytes content) with
+                    | Ok _ -> failtest $"Expected failure '{expectedCode}' for {name}"
+                    | Error errs ->
+                        Expect.isTrue
+                            (errs |> List.exists (fun e -> e.Code = expectedCode && e.Line > 0))
+                            $"Expected error code '{expectedCode}' with line > 0 in {errs}"
+
+                expectParseError
+                    "err-01.mck"
+                    "mck.unknown_directive"
+                    "#!case bad-1\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.json\n{}\n#!exepct a.json\n{}\n"
+
+                expectParseError
+                    "err-02.mck"
+                    "mck.ref_with_inline_body"
+                    "#!case bad-2\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in x.bin --ref assets/a.bin\nunexpected\n#!end\n"
+
+                expectParseError
+                    "err-03.mck"
+                    "mck.path_confinement"
+                    "#!case bad-3\n#!meta\nrequires = [\"runtime.wasm.extism-kernel-v1\"]\n#!in g.wasm --ref ../outside.wasm\n"
+
+                expectParseError
+                    "err-05.mck"
+                    "mck.stray_text"
+                    "#!case bad-5\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.json\n{}\n#!end\n\nstray text\n"
+
+                expectParseError
+                    "err-06.mck"
+                    "mck.invalid_hex"
+                    "#!case bad-6\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.bin --encoding hex\nef zz 0\n#!end\n"
+
+                expectParseError
+                    "err-07.mck"
+                    "mck.unclosed_block"
+                    "#!case bad-7\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.txt --end NEVER_CLOSED\n#!in inside\n"
+
+                // UTF-8 BOM rejection
+                let withBom = Array.append [| 0xEFuy; 0xBBuy; 0xBFuy |] (Encoding.UTF8.GetBytes "#!case bom-1\n")
+
+                match MckParser.parseBytes "bom.mck" withBom with
+                | Error errs -> Expect.isTrue (errs |> List.exists (fun e -> e.Code = "mck.utf8_bom")) "rejects BOM"
+                | Ok _ -> failtest "Expected BOM rejection"
+
+                // Duplicate case ID across files & unregistered capability
+                withSandbox (fun sb ->
+                    File.WriteAllText(
+                        Path.Combine(sb.Root, "a.mck"),
+                        "#!case dup-0001 First\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.json\n{}\n"
+                    )
+
+                    File.WriteAllText(
+                        Path.Combine(sb.Root, "b.mck"),
+                        "#!case dup-0001 Second\n#!meta\nrequires = [\"ir.codec.v4.nonexistent\"]\n#!in b.json\n{}\n"
+                    )
+
+                    match MckParser.loadAndCheckKit (sb.Root, null) with
+                    | Ok _ -> failtest "Expected duplicate case id and unknown capability errors"
+                    | Error errs ->
+                        Expect.isTrue (errs |> List.exists (fun e -> e.Code = "mck.duplicate_case_id")) "duplicate id detected"
+                        Expect.isTrue (errs |> List.exists (fun e -> e.Code = "mck.unknown_capability")) "unknown capability detected"))
+        ]
+
+[<Tests>]
+let capabilityTests =
+    testList
+        "MckVNext.Capabilities"
+        [
+            testCase "matches all parent capability claim vectors" (fun () ->
+                let mkClaims inc exc : CapabilityClaimSet =
+                    {
+                        Schema = MckContract.ClaimsSchemaUrl
+                        Include = inc |> List.map CapabilityId.Create
+                        Exclude = exc |> List.map CapabilityId.Create
+                        Critical = None
+                    }
+
+                // 1. prefix-covers-descendants
+                let c1 = mkClaims [ "ir.codec.v4.json" ] []
+                Expect.isTrue (CapabilityResolution.isClaimed c1 (CapabilityId.Create "ir.codec.v4.json")) "exact"
+                Expect.isTrue (CapabilityResolution.isClaimed c1 (CapabilityId.Create "ir.codec.v4.json.single.value")) "descendant value"
+                Expect.isTrue (CapabilityResolution.isClaimed c1 (CapabilityId.Create "ir.codec.v4.json.tree")) "descendant tree"
+                Expect.isFalse (CapabilityResolution.isClaimed c1 (CapabilityId.Create "ir.codec.v4.yaml.single.value")) "sibling yaml"
+
+                // 2. exclude-narrows-include-prefix
+                let c2 = mkClaims [ "ext.frontend.ir.feature.types" ] [ "ext.frontend.ir.feature.types.variables" ]
+                Expect.isTrue (CapabilityResolution.isClaimed c2 (CapabilityId.Create "ext.frontend.ir.feature.types.record")) "included record"
+                Expect.isFalse (CapabilityResolution.isClaimed c2 (CapabilityId.Create "ext.frontend.ir.feature.types.variables")) "excluded variables"
+                Expect.isFalse (CapabilityResolution.isClaimed c2 (CapabilityId.Create "ext.frontend.ir.feature.values.bool")) "unclaimed values"
+
+                // 3. leaf-narrowing-replaces-profile-limits
+                let c3 = mkClaims [ "ir.codec.v4.json"; "ir.codec.v4.ion.single.value" ] []
+                Expect.isTrue (CapabilityResolution.isClaimed c3 (CapabilityId.Create "ir.codec.v4.json.single.type")) "json type"
+                Expect.isTrue (CapabilityResolution.isClaimed c3 (CapabilityId.Create "ir.codec.v4.ion.single.value")) "ion value"
+                Expect.isFalse (CapabilityResolution.isClaimed c3 (CapabilityId.Create "ir.codec.v4.ion.single.type")) "ion type excluded"
+                Expect.isFalse (CapabilityResolution.isClaimed c3 (CapabilityId.Create "ir.codec.v4.ion.tree")) "ion tree excluded"
+
+                // 4. segment-boundary-safety
+                Expect.isFalse (CapabilityResolution.isClaimed c1 (CapabilityId.Create "ir.codec.v4.jsonld")) "segment boundary safe"
+
+                // 5. case-requires-all-ids
+                Expect.isTrue
+                    (CapabilityResolution.isCaseRequired c3 [ CapabilityId.Create "ir.codec.v4.json.single.value"; CapabilityId.Create "ir.codec.v4.ion.single.value" ])
+                    "all required claimed"
+
+                Expect.isFalse
+                    (CapabilityResolution.isCaseRequired c3 [ CapabilityId.Create "ir.codec.v4.json.single.value"; CapabilityId.Create "ir.codec.v4.yaml.single.value" ])
+                    "partial required not claimed")
+
+            testCase "projects MEP describe vectors deterministically" (fun () ->
+                let v1Json =
+                    """{
+                      "protocolVersions": ["0.2.0-draft.1"],
+                      "capabilities": {
+                        "modelTransport": [
+                          { "operation": "compileModel", "codec": "morphir-json", "irVersion": "4.0.0" }
+                        ],
+                        "frontend": {
+                          "lowers": {
+                            "types": { "support": "full" },
+                            "values": { "support": "none" }
+                          }
+                        }
+                      }
+                    }"""
+
+                use doc1 = JsonDocument.Parse v1Json
+
+                match CapabilityResolution.projectMepDescribe doc1.RootElement with
+                | Error msg -> failtest msg
+                | Ok claims ->
+                    Expect.equal
+                        (claims.Include |> List.map (fun c -> c.Value))
+                        [ "mep.0_2.lifecycle"; "mep.0_2.model-transport.json"; "ext.frontend.ir.feature.types" ]
+                        "vector 1 includes"
+
+                    Expect.equal claims.Exclude [] "vector 1 excludes"
+
+                let v2Json =
+                    """{
+                      "protocolVersions": ["0.1", "0.2.0-draft.1"],
+                      "capabilities": {
+                        "modelTransport": [
+                          { "operation": "compileModel", "codec": "morphir-json", "irVersion": "4.0.0" },
+                          { "operation": "compileModel", "codec": "morphir-ion", "irVersion": "4.0.0" }
+                        ],
+                        "modelAccess": { "supported": true },
+                        "frontend": {
+                          "lowers": {
+                            "types": { "support": "partial", "without": ["variables"] },
+                            "values": { "support": "full" }
+                          }
+                        },
+                        "backend": {
+                          "accepts": {
+                            "values": { "support": "full" }
+                          }
+                        }
+                      }
+                    }"""
+
+                use doc2 = JsonDocument.Parse v2Json
+
+                match CapabilityResolution.projectMepDescribe doc2.RootElement with
+                | Error msg -> failtest msg
+                | Ok claims ->
+                    Expect.equal
+                        (claims.Include |> List.map (fun c -> c.Value))
+                        [
+                            "mep.0_1.lifecycle"
+                            "mep.0_2.lifecycle"
+                            "mep.0_2.model-transport.json"
+                            "mep.0_2.model-transport.ion"
+                            "mep.0_2.model-access"
+                            "ext.frontend.ir.feature.types"
+                            "ext.frontend.ir.feature.values"
+                            "ext.backend.ir.feature.values"
+                        ]
+                        "vector 2 includes"
+
+                    Expect.equal
+                        (claims.Exclude |> List.map (fun c -> c.Value))
+                        [ "ext.frontend.ir.feature.types.variables" ]
+                        "vector 2 excludes")
+
+            testCase "enforces exact prerelease schema URL on claims files" (fun () ->
+                withSandbox (fun sb ->
+                    let badJson = Path.Combine(sb.Root, "bad.json")
+                    File.WriteAllText(badJson, """{"$schema":"https://morphir.finos.org/schemas/mck/0.1.0-preview.2/claims.schema.json","include":[],"exclude":[]}""")
+                    Expect.isError (CapabilityResolution.parseClaimsFile badJson) "rejects preview.2"
+
+                    let goodToml = Path.Combine(sb.Root, "good.toml")
+                    File.WriteAllText(goodToml, $"#:schema {MckContract.ClaimsSchemaUrl}\ninclude = [\"ir.codec.v4.json\"]\nexclude = []\n")
+
+                    match CapabilityResolution.parseClaimsFile goodToml with
+                    | Ok c -> Expect.equal c.Include.Length 1 "parses TOML claims"
+                    | Error msg -> failtest msg))
+        ]
+
+[<Tests>]
+let prepareVerifyAndRenderTests =
+    testList
+        "MckVNext.PrepareVerifyRender"
+        [
+            testCase "prepare strips #!expect completely and refuses empty selection" (fun () ->
+                withSandbox (fun sb ->
+                    let kitDir = Path.Combine(sb.Root, "kit")
+                    Directory.CreateDirectory kitDir |> ignore
+                    File.WriteAllText(Path.Combine(kitDir, "cases.mck"), validGroupedMck)
+
+                    let kit =
+                        match MckParser.loadAndCheckKit (kitDir, null) with
+                        | Ok k -> k
+                        | Error e -> failtest $"Kit load failed: {e}"
+
+                    let emptyClaims: CapabilityClaimSet =
+                        {
+                            Schema = MckContract.ClaimsSchemaUrl
+                            Include = [ CapabilityId.Create "runtime.cli.compile-json" ]
+                            Exclude = []
+                            Critical = None
+                        }
+
+                    Expect.isError (MckWorkspace.prepare (kit, emptyClaims, Path.Combine(sb.Root, "empty-work"))) "empty selection refused"
+
+                    let matchingClaims: CapabilityClaimSet =
+                        {
+                            Schema = MckContract.ClaimsSchemaUrl
+                            Include = [ CapabilityId.Create "ir.codec.v4.json"; CapabilityId.Create "ir.codec.v4.ion.single.value" ]
+                            Exclude = []
+                            Critical = None
+                        }
+
+                    let workDir = Path.Combine(sb.Root, "work")
+
+                    match MckWorkspace.prepare (kit, matchingClaims, workDir) with
+                    | Error msg -> failtest msg
+                    | Ok prep ->
+                        Expect.equal prep.Index.Cases.Length 2 "both cases selected"
+                        let indexText = File.ReadAllText prep.IndexPath
+                        Expect.stringContains indexText MckContract.IndexSchemaUrl "exact index $schema"
+                        Expect.isFalse (indexText.Contains "canonical.json") "no #!expect path leaked into index.json"
+                        Expect.isFalse (indexText.Contains "BoolLiteral") "no #!expect content leaked into index.json"
+                        Expect.isFalse (indexText.Contains "\"Variable\":") "no #!expect payload leaked into index.json"
+                        Expect.equal (File.ReadAllText(Path.Combine(workDir, "in", "values-0002", "value.ion"))) "x\n" "exact input bytes"))
+
+            testCase "verify grades passing, over-claim, under-claim, missing case, tampered digest, and path traversal" (fun () ->
+                withSandbox (fun sb ->
+                    let kitDir = Path.Combine(sb.Root, "kit")
+                    Directory.CreateDirectory kitDir |> ignore
+
+                    let mck =
+                        """#!case c1 Exact and JSON
+#!meta
+requires = ["ir.codec.v4.json.single.value"]
+#!in in.json
+{"Variable":"x"}
+#!expect out.json --compare json
+{"Variable": "x"}
+#!end
+
+#!case c2 Diagnostic
+#!meta
+requires = ["ir.codec.v4.ion.single.value"]
+#!in bad.json --encoding hex
+ef bb bf 7b 7d
+#!expect diag.json --compare diagnostic
+{ "code": "invalid_utf8_bom", "stage": "syntax" }
+#!end
+"""
+
+                    File.WriteAllText(Path.Combine(kitDir, "suite.mck"), mck)
+
+                    let kit =
+                        match MckParser.loadAndCheckKit (kitDir, null) with
+                        | Ok k -> k
+                        | Error e -> failtest $"Kit failed: {e}"
+
+                    let claims: CapabilityClaimSet =
+                        {
+                            Schema = MckContract.ClaimsSchemaUrl
+                            Include = [ CapabilityId.Create "ir.codec.v4.json" ]
+                            Exclude = []
+                            Critical = None
+                        }
+
+                    let target: TargetIdentity =
+                        {
+                            Kind = TargetKind.LibraryBinding
+                            Name = "sample-binding"
+                            Path = None
+                            Arguments = []
+                        }
+
+                    let workDir = Path.Combine(sb.Root, "work")
+                    Directory.CreateDirectory(Path.Combine(workDir, "actual", "c1")) |> ignore
+                    File.WriteAllText(Path.Combine(workDir, "actual", "c1", "out.json"), """{"Variable":"x"}""")
+
+                    // 1. Passing + under-claim probe on c2
+                    let obsPass: ObservationsDocument =
+                        {
+                            Schema = MckContract.ObservationsSchemaUrl
+                            KitDigest = kit.KitDigest
+                            Target = target
+                            Claims = claims
+                            Records =
+                                [
+                                    {
+                                        CaseId = "c1"
+                                        Status = ObservationStatus.Ok
+                                        OutputPath = Some "actual/c1/out.json"
+                                        OutputDir = None
+                                        Diagnostics = []
+                                        Events = []
+                                        ErrorMessage = None
+                                    }
+                                    {
+                                        CaseId = "c2"
+                                        Status = ObservationStatus.Error
+                                        OutputPath = None
+                                        OutputDir = None
+                                        Diagnostics =
+                                            [
+                                                {
+                                                    Code = "invalid_utf8_bom"
+                                                    Stage = Some "syntax"
+                                                    Cursor = None
+                                                    Message = "UTF-8 BOM rejected"
+                                                }
+                                            ]
+                                        Events = []
+                                        ErrorMessage = None
+                                    }
+                                ]
+                        }
+
+                    MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsPass)
+                    let reportPath = Path.Combine(sb.Root, "report.json")
+
+                    match MckWorkspace.verify (kit, workDir, true, reportPath) with
+                    | Error msg -> failtest msg
+                    | Ok report ->
+                        Expect.isTrue report.Qualified "qualified"
+                        Expect.equal report.Summary.Passed 1 "1 passed"
+                        Expect.equal report.Summary.UnderClaims 1 "1 under-claim flagged"
+
+                    // 2. Path traversal in outputPath rejected before reading
+                    let obsEscape =
+                        { obsPass with
+                            Records = [ { obsPass.Records[0] with OutputPath = Some "../outside.json" } ]
+                        }
+
+                    MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsEscape)
+                    Expect.isError (MckWorkspace.verify (kit, workDir, false, null)) "rejects path traversal"
+
+                    // 3. Tampered kit digest rejected
+                    let obsTampered = { obsPass with KitDigest = "sha256-" + String.replicate 64 "0" }
+                    MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsTampered)
+                    Expect.isError (MckWorkspace.verify (kit, workDir, false, null)) "rejects tampered kit digest"
+
+                    // 4. Missing required case fails verification
+                    let obsMissing = { obsPass with Records = [] }
+                    MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsMissing)
+
+                    match MckWorkspace.verify (kit, workDir, false, null) with
+                    | Error msg -> failtest msg
+                    | Ok rep ->
+                        Expect.isFalse rep.Qualified "missing case fails qualification"
+                        Expect.equal rep.Summary.Failed 1 "1 failed"))
+
+            testCase "ion and ir-semantic comparators handle structural equivalence and detect real differences" (fun () ->
+                Expect.isOk (MckComparators.compareIon (Encoding.UTF8.GetBytes "{a: 1, b: 2}") (Encoding.UTF8.GetBytes "{b: 2, a: 1}")) "Ion struct order ignored"
+                Expect.isError (MckComparators.compareIon (Encoding.UTF8.GetBytes "{a: 1}") (Encoding.UTF8.GetBytes "{a: 2}")) "Ion diff detected"
+
+                let irExp = """{"formatVersion":4,"value":{"Public":{"outputType":"morphir/SDK:basics#bool","inputTypes":[],"body":{"Literal":{"BoolLiteral":true}}}}}"""
+                let irAct = """{"formatVersion":4,"value":{"Public":{"ExpressionBody":{"outputType":{"Reference":{"fqname":"morphir/sdk:basics#bool","args":[]}},"inputTypes":{},"body":{"Literal":{"attributes":{"source":{"startLine":1}},"literal":{"BoolLiteral":true}}}}}}}"""
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes irExp) (Encoding.UTF8.GetBytes irAct)) "IR v4 semantic equivalence"
+
+                let irWrong = irAct.Replace("true", "false")
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes irExp) (Encoding.UTF8.GetBytes irWrong)) "IR v4 semantic diff detected")
+
+            testCase "html renderer escapes script tags, stays offline, checks report digest, and refuses overwrites" (fun () ->
+                withSandbox (fun sb ->
+                    let mckPath = Path.Combine(sb.Root, "xss.mck")
+
+                    let xssMck =
+                        """#!markdown
+Hello <script>alert("md")</script> world.
+
+#!case xss-1 Escape payloads
+#!meta
+requires = ["ir.codec.v4.json.single.value"]
+#!in payload.txt
+<script>alert("in")</script>
+#!expect payload.txt --compare exact
+<script>alert("expect")</script>
+"""
+
+                    File.WriteAllText(mckPath, xssMck)
+
+                    let kit =
+                        match MckParser.loadAndCheckKit (mckPath, null) with
+                        | Ok k -> k
+                        | Error e -> failtest $"Kit failed: {e}"
+
+                    let htmlOut = Path.Combine(sb.Root, "spec.html")
+
+                    match MckHtmlRenderer.renderToFile (kit, null, htmlOut) with
+                    | Error msg -> failtest msg
+                    | Ok written ->
+                        let html = File.ReadAllText written
+                        Expect.isFalse (html.Contains "<script>") "no raw script element injected"
+                        Expect.isFalse (html.Contains "http://") "no http asset URL"
+                        Expect.isFalse (html.Contains "https://") "no https asset URL"
+                        Expect.stringContains html "Capability Index" "includes capability index"
+                        Expect.stringContains html "ir.codec.v4.json.single.value" "includes capability tag"
+
+                    // Overwrite refusal against input .mck
+                    Expect.isError (MckHtmlRenderer.renderToFile (kit, null, mckPath)) "refuses to overwrite .mck input"
+
+                    // Digest mismatch report refused without writing output
+                    let badReportPath = Path.Combine(sb.Root, "bad-report.json")
+
+                    let badReport: VerificationReport =
+                        {
+                            Schema = MckContract.ReportSchemaUrl
+                            ContractFamilyVersion = MckContract.ContractFamilyVersion
+                            KitDigest = "sha256-" + String.replicate 64 "f"
+                            Target =
+                                {
+                                    Kind = TargetKind.LibraryBinding
+                                    Name = "t"
+                                    Path = None
+                                    Arguments = []
+                                }
+                            Claims =
+                                {
+                                    Schema = MckContract.ClaimsSchemaUrl
+                                    Include = [ CapabilityId.Create "ir.codec.v4.json" ]
+                                    Exclude = []
+                                    Critical = None
+                                }
+                            Qualified = false
+                            Summary =
+                                {
+                                    Total = 1
+                                    Passed = 0
+                                    Failed = 1
+                                    NotClaimed = 0
+                                    Errors = 0
+                                    UnderClaims = 0
+                                }
+                            Capabilities = []
+                            Results = []
+                        }
+
+                    MckJsonCodec.writeFileAtomic (badReportPath, MckJsonCodec.serializeReport badReport)
+                    let refusedHtml = Path.Combine(sb.Root, "should-not-exist.html")
+                    Expect.isError (MckHtmlRenderer.renderToFile (kit, badReportPath, refusedHtml)) "rejects mismatched digest"
+                    Expect.isFalse (File.Exists refusedHtml) "does not write output on digest mismatch"
+
+                    // Overwrite refusal against report JSON
+                    let goodReportPath = Path.Combine(sb.Root, "good-report.json")
+                    let goodReport = { badReport with KitDigest = kit.KitDigest }
+                    MckJsonCodec.writeFileAtomic (goodReportPath, MckJsonCodec.serializeReport goodReport)
+                    Expect.isError (MckHtmlRenderer.renderToFile (kit, goodReportPath, goodReportPath)) "refuses to overwrite --report"))
+        ]

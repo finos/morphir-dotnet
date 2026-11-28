@@ -143,10 +143,13 @@
       "morphir.conformance": {
         "type": "Project",
         "dependencies": {
+          "CsToml": "[1.8.6, )",
           "FSharp.Core": "[10.1.403, )",
           "Gherkin": "[35.1.0, )",
           "JsonSchema.Net": "[8.0.5, )",
+          "Markdig": "[1.6.0, )",
           "Morphir.Compilation": "[1.0.0, )",
+          "Morphir.Ion": "[1.0.0, )",
           "Morphir.Mep": "[1.0.0, )"
         }
       },
@@ -175,6 +178,23 @@
       },
       "morphir.fsharp.annotations": {
         "type": "Project"
+      },
+      "morphir.ion": {
+        "type": "Project",
+        "dependencies": {
+          "Eleven19.IonDotnet": "[0.1.4, )",
+          "FSharp.Core": "[10.1.403, )",
+          "Morphir.Files": "[1.0.0, )",
+          "Morphir.IR.Pipeline": "[1.0.0, )",
+          "Morphir.Models": "[1.0.0, )"
+        }
+      },
+      "morphir.ir.pipeline": {
+        "type": "Project",
+        "dependencies": {
+          "FSharp.Core": "[10.1.403, )",
+          "Morphir.Files": "[1.0.0, )"
+        }
       },
       "morphir.mep": {
         "type": "Project",
@@ -231,6 +251,12 @@
           "System.IO.Hashing": "10.0.11"
         }
       },
+      "Eleven19.IonDotnet": {
+        "type": "CentralTransitive",
+        "requested": "[0.1.4, )",
+        "resolved": "0.1.4",
+        "contentHash": "3kI2OE1a2XY/so02kTtpXoma4AAgSFmFjW5L9nRGLUbUarOdAZEWBAE5KRHpdPErLXszpznegwqQgQtEAL4/ZA=="
+      },
       "FSharp.Compiler.Service": {
         "type": "CentralTransitive",
         "requested": "[43.12.403, )",
@@ -273,6 +299,12 @@
         "dependencies": {
           "JsonPointer.Net": "6.0.1"
         }
+      },
+      "Markdig": {
+        "type": "CentralTransitive",
+        "requested": "[1.6.0, )",
+        "resolved": "1.6.0",
+        "contentHash": "rJEpDfPM8wrfXUgkNejjg2bJN9bciy44uVyRwKUI+92CnSmbaLeJTLPYcCdvgM4RFsKrhs8d2H2hO78yZpMl3g=="
       },
       "Semver": {
         "type": "CentralTransitive",

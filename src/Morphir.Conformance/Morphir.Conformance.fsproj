@@ -10,9 +10,11 @@
     <Description>Portable Morphir Compatibility Kit case reader, comparisons and runner.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="CsToml" />
     <PackageReference Include="FSharp.Core" />
     <PackageReference Include="Gherkin" />
     <PackageReference Include="JsonSchema.Net" />
+    <PackageReference Include="Markdig" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Types.fs" />
@@ -42,6 +44,13 @@
     <Compile Include="GuestKit/ModelTier.fs" />
     <Compile Include="GuestKit/WorkerSessionLimits.fs" />
     <Compile Include="GuestKit/WorkerSessions.fs" />
+    <Compile Include="MckVNext/Contract.fs" />
+    <Compile Include="MckVNext/Capabilities.fs" />
+    <Compile Include="MckVNext/Parser.fs" />
+    <Compile Include="MckVNext/JsonCodec.fs" />
+    <Compile Include="MckVNext/PrepareAndVerify.fs" />
+    <Compile Include="MckVNext/HtmlRenderer.fs" />
+    <Compile Include="MckVNext/Interop.fs" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Morphir.Frontend.FSharp.Tests" />
@@ -50,6 +59,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Morphir.Compilation\Morphir.Compilation.fsproj" />
+    <ProjectReference Include="..\Morphir.Ion\Morphir.Ion.fsproj" />
     <!-- The generic guest kit's model-tier runner drives a HostSession (task 3.5). -->
     <ProjectReference Include="..\Morphir.Mep\Morphir.Mep.fsproj" />
   </ItemGroup>

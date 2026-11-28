@@ -1,0 +1,408 @@
+// Copyright 2026 FINOS
+// SPDX-License-Identifier: Apache-2.0
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FluentAssertions;
+using Morphir.Conformance.MckVNext;
+using Morphir.Mck;
+using Morphir.TestSupport;
+
+namespace Morphir.Mck.Tests;
+
+[Category("PlatformSpecific")]
+public sealed class MckVNextCommandTests
+{
+    private static readonly string Dotnet = ResolveDotnet();
+
+    private static string ResolveDotnet()
+    {
+        if (Environment.ProcessPath is { } path && Path.GetFileNameWithoutExtension(path).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            return path;
+
+        if (Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { } hostPath && File.Exists(hostPath))
+            return hostPath;
+
+        var exeName = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = Path.Combine(dir, exeName);
+            if (File.Exists(candidate))
+                return candidate;
+        }
+
+        return "dotnet";
+    }
+
+    private static readonly string MckDll = Path.Combine(AppContext.BaseDirectory, "morphir-mck.dll");
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(params string[] args)
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var exit = await MckApplication.RunAsync(args, stdout, stderr);
+        return (exit, stdout.ToString(), stderr.ToString());
+    }
+
+    [Test]
+    public async Task CheckCommandExitsZeroOnValidKitAndOneOnInvalidKit()
+    {
+        await using var sb = TestSandbox.Create("mck-vnext-check-");
+        var validPath = sb.PathOf("valid.mck");
+        File.WriteAllText(validPath, """
+            #!case c1 Valid case
+            #!meta
+            requires = ["ir.codec.v4.json.single.value"]
+            #!in value.json
+            {"Variable":"x"}
+            #!expect value.json --compare json
+            {"Variable": "x"}
+            """);
+
+        var ok = await RunAsync("check", validPath, "--json");
+        ok.ExitCode.Should().Be(0, ok.Stderr);
+        ok.Stderr.Should().BeEmpty();
+        using var doc = JsonDocument.Parse(ok.Stdout);
+        doc.RootElement.GetProperty("valid").GetBoolean().Should().BeTrue();
+        doc.RootElement.GetProperty("cases").GetInt32().Should().Be(1);
+
+        var invalidPath = sb.PathOf("invalid.mck");
+        File.WriteAllText(invalidPath, """
+            #!case c2 Unknown directive
+            #!meta
+            requires = ["ir.codec.v4.json.single.value"]
+            #!exepct out.json
+            {}
+            """);
+
+        var bad = await RunAsync("check", invalidPath);
+        bad.ExitCode.Should().Be(1);
+        bad.Stderr.Should().Contain("mck.unknown_directive");
+    }
+
+    [Test]
+    public async Task RunWithoutTargetExitsTwoWithoutWritingReport()
+    {
+        await using var sb = TestSandbox.Create("mck-vnext-usage-");
+        var kitPath = sb.PathOf("suite.mck");
+        var reportPath = sb.PathOf("report.json");
+        File.WriteAllText(kitPath, """
+            #!case c1 Sample
+            #!meta
+            requires = ["runtime.cli.compile-json"]
+            #!in a.txt
+            hello
+            """);
+
+        var missingTarget = await RunAsync("run", "--kit", kitPath, "--report", reportPath);
+        missingTarget.ExitCode.Should().Be(2);
+        missingTarget.Stderr.Should().Contain("mck.usage");
+        File.Exists(reportPath).Should().BeFalse("usage errors must write no report");
+
+        var nonexistentExe = await RunAsync("run", "--kit", kitPath, "--target", sb.PathOf("does-not-exist"), "--report", reportPath);
+        nonexistentExe.ExitCode.Should().Be(2);
+        File.Exists(reportPath).Should().BeFalse();
+    }
+
+    [Test]
+    public async Task PrepareVerifyAndRenderWorkEndToEnd()
+    {
+        await using var sb = TestSandbox.Create("mck-vnext-prep-ver-");
+        var kitDir = sb.PathOf("kit");
+        Directory.CreateDirectory(kitDir);
+        File.WriteAllText(Path.Combine(kitDir, "values.mck"), """
+            #!markdown
+            # Values Kit
+            #!case values-0002 Variable spelling
+            #!meta
+            requires = ["ir.codec.v4.json.single.value"]
+            #!in value.json
+            {"Variable":"x"}
+            #!expect canonical.json --compare json
+            { "Variable": "x" }
+            """);
+
+        var claimsPath = sb.PathOf("claims.toml");
+        File.WriteAllText(claimsPath, $"""
+            #:schema {MckContract.ClaimsSchemaUrl}
+            include = ["ir.codec.v4.json"]
+            exclude = []
+            """);
+
+        var workDir = sb.PathOf("work");
+        var prep = await RunAsync("prepare", "--kit", kitDir, "--claims", claimsPath, "--out", workDir);
+        prep.ExitCode.Should().Be(0, prep.Stderr);
+
+        // Simulate a ~25-line native binding loop reading index.json + raw in/ and writing actual/ + observations.json
+        var index = JsonNode.Parse(File.ReadAllText(Path.Combine(workDir, "index.json")))!.AsObject();
+        var records = new JsonArray();
+        foreach (var item in index["cases"]!.AsArray())
+        {
+            var caseId = item!["caseId"]!.GetValue<string>();
+            var inputRel = item["inputs"]![0]!["materializedPath"]!.GetValue<string>();
+            var raw = File.ReadAllBytes(Path.Combine(workDir, inputRel));
+            var outRel = $"actual/{caseId}/canonical.json";
+            var outFull = Path.Combine(workDir, outRel);
+            Directory.CreateDirectory(Path.GetDirectoryName(outFull)!);
+            File.WriteAllBytes(outFull, raw);
+            records.Add(new JsonObject
+            {
+                ["caseId"] = caseId,
+                ["status"] = "ok",
+                ["outputPath"] = outRel,
+                ["outputDir"] = null,
+                ["diagnostics"] = new JsonArray(),
+                ["events"] = new JsonArray(),
+                ["errorMessage"] = null,
+            });
+        }
+
+        var obs = new JsonObject
+        {
+            ["$schema"] = MckContract.ObservationsSchemaUrl,
+            ["kitDigest"] = index["kitDigest"]!.GetValue<string>(),
+            ["target"] = new JsonObject { ["kind"] = "library-binding", ["name"] = "dotnet-sample", ["path"] = null, ["arguments"] = new JsonArray() },
+            ["claims"] = index["claims"]!.DeepClone(),
+            ["records"] = records,
+        };
+        File.WriteAllText(Path.Combine(workDir, "observations.json"), obs.ToJsonString());
+
+        var reportPath = sb.PathOf("report.json");
+        var verify = await RunAsync("verify", "--kit", kitDir, "--work", workDir, "--report", reportPath);
+        verify.ExitCode.Should().Be(0, verify.Stderr);
+        using var repDoc = JsonDocument.Parse(File.ReadAllText(reportPath));
+        repDoc.RootElement.GetProperty("qualified").GetBoolean().Should().BeTrue();
+
+        var htmlPath = sb.PathOf("report.html");
+        var render = await RunAsync("render", kitDir, "--report", reportPath, "--output", htmlPath);
+        render.ExitCode.Should().Be(0, render.Stderr);
+        var html = File.ReadAllText(htmlPath);
+        html.Should().Contain("QUALIFIED").And.Contain("values-0002");
+
+        // Overwrite refusal on report.json
+        var refuse = await RunAsync("render", kitDir, "--report", reportPath, "--output", reportPath);
+        refuse.ExitCode.Should().Be(1);
+        File.ReadAllText(reportPath).Should().Contain(MckContract.ReportSchemaUrl);
+    }
+
+    [Test]
+    public async Task EmbeddedJsDriverExecutesHostPrimitivesAndBlocksHostileScripts()
+    {
+        await using var sb = TestSandbox.Create("mck-vnext-drv-");
+        var kitDir = sb.PathOf("kit");
+        var driversDir = Path.Combine(kitDir, "drivers");
+        Directory.CreateDirectory(driversDir);
+
+        // 1. Legitimate driver using sandbox, kit.materializeInputs, process.spawn, observe, actual.writeText
+        File.WriteAllText(Path.Combine(driversDir, "good.js"), """
+            export function run(ctx) {
+                const work = ctx.sandbox.create();
+                const dir = work.path("proj");
+                ctx.kit.materializeInputs(dir);
+                const input = work.readText("proj/hello.txt").trim();
+                const digest = work.treeDigest("proj");
+                ctx.observe("digest", { digest });
+                const proc = ctx.process.spawn(ctx.target.path, [...ctx.target.args, "check", "--help"], {
+                    cwd: dir,
+                    timeoutMs: 15000
+                });
+                const res = proc.waitExit();
+                ctx.observe("help", { exitCode: res.exitCode });
+                if (res.exitCode === 0) {
+                    ctx.actual.writeText("out.txt", input.toUpperCase() + "\n");
+                }
+            }
+            """);
+
+        File.WriteAllText(Path.Combine(kitDir, "good.mck"), """
+            #!case drv-good Good driver execution
+            #!meta
+            requires = ["runtime.cli.compile-json"]
+            driver = "drivers/good.js"
+            #!in hello.txt
+            hello
+            #!expect out.txt --compare exact
+            HELLO
+            """);
+
+        var workGood = sb.PathOf("work-good");
+        var reportGood = sb.PathOf("report-good.json");
+        var runGood = await RunAsync(
+            "run", "--kit", kitDir,
+            "--claim", "runtime.cli.compile-json",
+            "--target", Dotnet, "--target-arg", "exec", "--target-arg", MckDll,
+            "--out", workGood, "--report", reportGood);
+        runGood.ExitCode.Should().Be(0, runGood.Stderr + "\n" + runGood.Stdout);
+
+        // 2. Hostile scripts: #!expect access, sandbox escape, infinite loop
+        var hostileKit = sb.PathOf("hostile-kit");
+        Directory.CreateDirectory(hostileKit);
+        File.WriteAllText(Path.Combine(hostileKit, "hostile.mck"), """
+            #!case h1 Read expect forbidden
+            #!meta
+            requires = ["runtime.cli.compile-json"]
+            #!in a.txt
+            a
+            #!expect a.txt
+            secret
+            #!script
+            export function run(ctx) {
+                const x = ctx.kit.expect;
+                ctx.actual.writeText("a.txt", String(x));
+            }
+            #!end
+
+            #!case h2 Path traversal forbidden
+            #!meta
+            requires = ["runtime.cli.compile-json"]
+            #!in a.txt
+            a
+            #!expect a.txt
+            ok
+            #!script
+            export function run(ctx) {
+                const work = ctx.sandbox.create();
+                work.readBytes("../outside.txt");
+            }
+            #!end
+
+            #!case h3 Infinite loop bounded
+            #!meta
+            requires = ["runtime.cli.compile-json"]
+            #!in a.txt
+            a
+            #!expect a.txt
+            ok
+            #!script
+            export function run(ctx) {
+                while (true) {}
+            }
+            #!end
+            """);
+
+        var workHostile = sb.PathOf("work-hostile");
+        var reportHostile = sb.PathOf("report-hostile.json");
+        var runHostile = await RunAsync(
+            "run", "--kit", hostileKit,
+            "--claim", "runtime.cli.compile-json",
+            "--target", Dotnet, "--target-arg", "exec", "--target-arg", MckDll,
+            "--out", workHostile, "--report", reportHostile);
+        runHostile.ExitCode.Should().Be(1);
+
+        using var hostileRep = JsonDocument.Parse(File.ReadAllText(reportHostile));
+        hostileRep.RootElement.GetProperty("qualified").GetBoolean().Should().BeFalse();
+        var results = hostileRep.RootElement.GetProperty("results").EnumerateArray().ToList();
+        results.Should().HaveCount(3);
+        results.Should().OnlyContain(r => r.GetProperty("verdict").GetString() == "error");
+
+        // Verify valid failing report renders with exit 0!
+        var failingHtml = sb.PathOf("hostile-report.html");
+        var renderFailing = await RunAsync("render", hostileKit, "--report", reportHostile, "--output", failingHtml);
+        renderFailing.ExitCode.Should().Be(0, renderFailing.Stderr);
+        File.ReadAllText(failingHtml).Should().Contain("NOT QUALIFIED");
+    }
+
+    [Test]
+    public async Task HostileSubprocessTimeoutTerminatesProcessTree()
+    {
+        await using var sb = TestSandbox.Create("mck-vnext-timeout-");
+        var kitPath = sb.PathOf("timeout.mck");
+        File.WriteAllText(kitPath, """
+            #!case h-proc-timeout Runaway subprocess
+            #!meta
+            requires = ["runtime.cli.compile-json"]
+            #!in a.txt
+            a
+            #!expect a.txt
+            ok
+            """);
+
+        MckVNextApi.TryLoadAndCheckKit(kitPath, null, out var kit, out _).Should().BeTrue();
+        var target = TargetIdentity.Create(TargetKind.Executable, "dotnet", Dotnet, ["exec", MckDll]);
+        var limits = new MckDriverLimits(DefaultProcessTimeoutMs: 250, MaxProcessTimeoutMs: 500, ScriptTimeout: TimeSpan.FromSeconds(5));
+        using var host = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work"), limits, CancellationToken.None);
+
+        // `morphir-mck bounded-generation observe` waits on stdin; without closing stdin, readLine hits timeout and kills tree!
+        var script = """
+            export function run(ctx) {
+                const work = ctx.sandbox.create();
+                const proc = ctx.process.spawn(ctx.target.path, [...ctx.target.args, "bounded-generation", "observe"], {
+                    cwd: work.root,
+                    timeoutMs: 200
+                });
+                proc.readLine(200);
+            }
+            """;
+
+        var engine = new JintScriptEngine();
+        var record = engine.ExecuteCase(script, "timeout.js", host, CancellationToken.None);
+        record.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"expected timeout, got {record.Status}: {record.ErrorMessage}");
+    }
+
+    [Test]
+    public async Task RunExecConvenienceWrapperChainsPrepareExecAndVerify()
+    {
+        await using var sb = TestSandbox.Create("mck-vnext-exec-");
+        var kitDir = sb.PathOf("kit");
+        Directory.CreateDirectory(kitDir);
+        File.WriteAllText(Path.Combine(kitDir, "exec.mck"), """
+            #!case exec-1 Echo JSON
+            #!meta
+            requires = ["ir.codec.v4.json.single.value"]
+            #!in input.json
+            {"Variable":"x"}
+            #!expect output.json --compare json
+            { "Variable": "x" }
+            """);
+
+        var claimsPath = sb.PathOf("claims.toml");
+        File.WriteAllText(claimsPath, $"""
+            #:schema {MckContract.ClaimsSchemaUrl}
+            include = ["ir.codec.v4.json"]
+            exclude = []
+            """);
+
+        var workDir = sb.PathOf("work");
+        var reportPath = sb.PathOf("report.json");
+
+        // Write a tiny portable helper using sh (Unix) or skip on Windows if needed; actually check OS:
+        if (!OperatingSystem.IsWindows())
+        {
+            var harness = sb.PathOf("harness.sh");
+            File.WriteAllText(harness, $$"""
+                #!/bin/sh
+                set -eu
+                mkdir -p "$MCK_WORK_DIR/actual/exec-1"
+                cp "$MCK_WORK_DIR/in/exec-1/input.json" "$MCK_WORK_DIR/actual/exec-1/output.json"
+                DIGEST=$(grep -o '"sha256-[0-9a-f]*"' "$MCK_WORK_DIR/index.json" | head -n1)
+                cat > "$MCK_WORK_DIR/observations.json" <<EOF
+                {
+                  "\$schema": "{{MckContract.ObservationsSchemaUrl}}",
+                  "kitDigest": $DIGEST,
+                  "target": { "kind": "library-binding", "name": "sh-sample", "path": null, "arguments": [] },
+                  "claims": { "\$schema": "{{MckContract.ClaimsSchemaUrl}}", "include": ["ir.codec.v4.json"], "exclude": [] },
+                  "records": [{ "caseId": "exec-1", "status": "ok", "outputPath": "actual/exec-1/output.json", "outputDir": null, "diagnostics": [], "events": [], "errorMessage": null }]
+                }
+                EOF
+                """);
+
+            var run = await RunAsync("run", "--kit", kitDir, "--claims", claimsPath, "--out", workDir, "--report", reportPath, "--exec", $"/bin/sh \"{harness}\"");
+            run.ExitCode.Should().Be(0, run.Stderr + "\n" + run.Stdout);
+            File.Exists(reportPath).Should().BeTrue();
+        }
+    }
+
+    [Test]
+    public async Task HelpListsAllVNextSubcommands()
+    {
+        var help = await RunAsync("--help");
+        help.ExitCode.Should().Be(0);
+        (help.Stdout + help.Stderr)
+            .Should().Contain("check")
+            .And.Contain("prepare")
+            .And.Contain("verify")
+            .And.Contain("run")
+            .And.Contain("render")
+            .And.Contain("wasm-host")
+            .And.Contain("bounded-generation");
+    }
+}

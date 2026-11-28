@@ -26,6 +26,11 @@ public static class MckCommandProvider
         bounded.Subcommands.Add(new BoundedGenerationRunCommand(stdout));
         bounded.Subcommands.Add(new BoundedGenerationObserveCommand(stdout));
         mck.Subcommands.Add(bounded);
+        mck.Subcommands.Add(new MckCheckCommand(stdout, stderr));
+        mck.Subcommands.Add(new MckPrepareCommand(stdout, stderr));
+        mck.Subcommands.Add(new MckVerifyCommand(stdout, stderr));
+        mck.Subcommands.Add(new MckRunCommand(stdout, stderr));
+        mck.Subcommands.Add(new MckRenderCommand(stdout, stderr));
         return mck;
     }
 

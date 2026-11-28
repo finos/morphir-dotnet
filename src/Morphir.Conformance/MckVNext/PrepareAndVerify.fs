@@ -1,0 +1,1064 @@
+// Copyright 2026 FINOS
+// SPDX-License-Identifier: Apache-2.0
+namespace Morphir.Conformance.MckVNext
+
+open System
+open System.Collections.Generic
+open System.Globalization
+open System.IO
+open System.Text
+open System.Text.Json
+open Morphir.Ion
+
+/// <summary>Built-in comparators (<c>exact</c>, <c>json</c>, <c>ir-semantic</c>, <c>ion</c>, <c>diagnostic</c>).</summary>
+[<RequireQualifiedAccess>]
+module MckComparators =
+    [<Literal>]
+    let MaxDiffChars = 4096
+
+    let private strictUtf8 = UTF8Encoding(false, true)
+
+    let private boundDiff (text: string) : string =
+        if text.Length <= MaxDiffChars then
+            text
+        else
+            text.Substring(0, MaxDiffChars) + $"\n... (truncated, {text.Length} chars total)"
+
+    let private tryUtf8 (bytes: byte array) : string option =
+        try
+            Some(strictUtf8.GetString bytes)
+        with :? DecoderFallbackException ->
+            None
+
+    let private lineDiff (expectedText: string) (actualText: string) : string =
+        let expLines = expectedText.Replace("\r\n", "\n").Split('\n')
+        let actLines = actualText.Replace("\r\n", "\n").Split('\n')
+        let sb = StringBuilder()
+        let maxLen = max expLines.Length actLines.Length
+        let mutable shown = 0
+
+        for i in 0 .. maxLen - 1 do
+            let exp = if i < expLines.Length then Some expLines[i] else None
+            let act = if i < actLines.Length then Some actLines[i] else None
+
+            if exp <> act && shown < 40 then
+                shown <- shown + 1
+                sb.Append($"@@ line {i + 1} @@\n") |> ignore
+
+                match exp with
+                | Some e -> sb.Append($"- {e}\n") |> ignore
+                | None -> ()
+
+                match act with
+                | Some a -> sb.Append($"+ {a}\n") |> ignore
+                | None -> ()
+
+        if sb.Length = 0 then
+            sb.Append($"Expected {expectedText.Length} chars, got {actualText.Length} chars (line ending or whitespace mismatch).") |> ignore
+
+        boundDiff (sb.ToString().TrimEnd())
+
+    let private hexDiff (expected: byte array) (actual: byte array) : string =
+        let preview (bs: byte array) =
+            let take = min bs.Length 64
+            let hex = Convert.ToHexStringLower(bs, 0, take)
+            if bs.Length > take then $"{hex}... ({bs.Length} bytes)" else $"{hex} ({bs.Length} bytes)"
+
+        boundDiff $"Binary mismatch:\n- expected: {preview expected}\n+ actual:   {preview actual}"
+
+    /// <summary>Exact raw-byte comparator.</summary>
+    let compareExact (expected: byte array) (actual: byte array) : Result<unit, string> =
+        if ReadOnlySpan(expected).SequenceEqual(ReadOnlySpan(actual)) then
+            Ok()
+        else
+            match tryUtf8 expected, tryUtf8 actual with
+            | Some eText, Some aText -> Error(lineDiff eText aText)
+            | _ -> Error(hexDiff expected actual)
+
+    let private canonicalJsonString (element: JsonElement) (indented: bool) : string =
+        let rec writeCanonical (writer: Utf8JsonWriter) (el: JsonElement) =
+            match el.ValueKind with
+            | JsonValueKind.Object ->
+                writer.WriteStartObject()
+
+                let props =
+                    el.EnumerateObject()
+                    |> Seq.map (fun p -> p.Name, p.Value)
+                    |> Seq.sortWith (fun (a, _) (b, _) -> StringComparer.Ordinal.Compare(a, b))
+
+                for name, value in props do
+                    writer.WritePropertyName name
+                    writeCanonical writer value
+
+                writer.WriteEndObject()
+            | JsonValueKind.Array ->
+                writer.WriteStartArray()
+
+                for item in el.EnumerateArray() do
+                    writeCanonical writer item
+
+                writer.WriteEndArray()
+            | _ -> el.WriteTo writer
+
+        use ms = new MemoryStream()
+        use writer = new Utf8JsonWriter(ms, JsonWriterOptions(Indented = indented))
+        writeCanonical writer element
+        writer.Flush()
+        Encoding.UTF8.GetString(ms.ToArray())
+
+    let private jsonEqual (left: JsonElement) (right: JsonElement) : string option =
+        let rec cmp (path: string) (l: JsonElement) (r: JsonElement) : string option =
+            if l.ValueKind <> r.ValueKind then
+                Some $"at {path}: expected {l.ValueKind}, found {r.ValueKind}"
+            else
+                match l.ValueKind with
+                | JsonValueKind.Object ->
+                    let readProps (el: JsonElement) =
+                        el.EnumerateObject()
+                        |> Seq.map (fun p -> p.Name, p.Value)
+                        |> Seq.sortWith (fun (a, _) (b, _) -> StringComparer.Ordinal.Compare(a, b))
+                        |> Seq.toList
+
+                    let lp = readProps l
+                    let rp = readProps r
+                    let lNames = lp |> List.map fst
+                    let rNames = rp |> List.map fst
+                    let missing = lNames |> List.tryFind (fun n -> not (List.contains n rNames))
+                    let extra = rNames |> List.tryFind (fun n -> not (List.contains n lNames))
+
+                    match missing, extra with
+                    | Some m, _ -> Some $"at {path}/{m}: missing expected member '{m}'"
+                    | None, Some e -> Some $"at {path}/{e}: unexpected member '{e}'"
+                    | None, None ->
+                        List.zip lp rp
+                        |> List.tryPick (fun ((name, lv), (_, rv)) ->
+                            cmp $"{path}/{name}" lv rv)
+                | JsonValueKind.Array ->
+                    let lArr = l.EnumerateArray() |> Seq.toList
+                    let rArr = r.EnumerateArray() |> Seq.toList
+
+                    if lArr.Length <> rArr.Length then
+                        Some $"at {path}: expected array of length {lArr.Length}, found {rArr.Length}"
+                    else
+                        List.zip lArr rArr
+                        |> List.indexed
+                        |> List.tryPick (fun (i, (lv, rv)) -> cmp $"{path}[{i}]" lv rv)
+                | JsonValueKind.String ->
+                    if String.Equals(l.GetString(), r.GetString(), StringComparison.Ordinal) then
+                        None
+                    else
+                        Some $"at {path}: expected \"{l.GetString()}\", found \"{r.GetString()}\""
+                | JsonValueKind.Number ->
+                    let lRaw = l.GetRawText()
+                    let rRaw = r.GetRawText()
+
+                    if lRaw = rRaw then
+                        None
+                    else
+                        match
+                            Decimal.TryParse(lRaw, NumberStyles.Float, CultureInfo.InvariantCulture),
+                            Decimal.TryParse(rRaw, NumberStyles.Float, CultureInfo.InvariantCulture)
+                        with
+                        | (true, ld), (true, rd) when ld = rd -> None
+                        | _ -> Some $"at {path}: expected {lRaw}, found {rRaw}"
+                | _ ->
+                    if l.GetRawText() = r.GetRawText() then
+                        None
+                    else
+                        Some $"at {path}: expected {l.GetRawText()}, found {r.GetRawText()}"
+
+        cmp "$" left right
+
+    /// <summary>Structural JSON comparator.</summary>
+    let compareJson (expected: byte array) (actual: byte array) : Result<unit, string> =
+        try
+            use expDoc = JsonDocument.Parse expected
+
+            try
+                use actDoc = JsonDocument.Parse actual
+
+                match jsonEqual expDoc.RootElement actDoc.RootElement with
+                | None -> Ok()
+                | Some reason ->
+                    let diff =
+                        lineDiff (canonicalJsonString expDoc.RootElement true) (canonicalJsonString actDoc.RootElement true)
+
+                    Error(boundDiff $"{reason}\n{diff}")
+            with :? JsonException as ex ->
+                Error $"Actual output is not valid JSON: {ex.Message}"
+        with :? JsonException as ex ->
+            Error $"Expected payload is not valid JSON: {ex.Message}"
+
+    // Canonical IR tree for ir-semantic comparison (supports IR v4 and IR v3 rules).
+    type private IrJson =
+        | JNull
+        | JBool of bool
+        | JNumber of string
+        | JString of string
+        | JArray of IrJson list
+        | JObject of (string * IrJson) list
+
+    let rec private ofJsonElement (el: JsonElement) : IrJson =
+        match el.ValueKind with
+        | JsonValueKind.Null
+        | JsonValueKind.Undefined -> JNull
+        | JsonValueKind.True -> JBool true
+        | JsonValueKind.False -> JBool false
+        | JsonValueKind.Number -> JNumber(el.GetRawText())
+        | JsonValueKind.String -> JString(el.GetString() |> Option.ofObj |> Option.defaultValue "")
+        | JsonValueKind.Array -> JArray [ for item in el.EnumerateArray() -> ofJsonElement item ]
+        | JsonValueKind.Object ->
+            JObject
+                [
+                    for prop in el.EnumerateObject() -> prop.Name, ofJsonElement prop.Value
+                ]
+        | _ -> JNull
+
+    let rec private toJsonText (indented: bool) (value: IrJson) : string =
+        let rec write (writer: Utf8JsonWriter) (v: IrJson) =
+            match v with
+            | JNull -> writer.WriteNullValue()
+            | JBool b -> writer.WriteBooleanValue b
+            | JNumber raw -> writer.WriteRawValue raw
+            | JString s -> writer.WriteStringValue s
+            | JArray items ->
+                writer.WriteStartArray()
+
+                for item in items do
+                    write writer item
+
+                writer.WriteEndArray()
+            | JObject members ->
+                writer.WriteStartObject()
+
+                for k, mv in members do
+                    writer.WritePropertyName k
+                    write writer mv
+
+                writer.WriteEndObject()
+
+        use ms = new MemoryStream()
+        use writer = new Utf8JsonWriter(ms, JsonWriterOptions(Indented = indented))
+        write writer value
+        writer.Flush()
+        Encoding.UTF8.GetString(ms.ToArray())
+
+    let private tryShortReferenceFqName (value: IrJson) : string option =
+        match value with
+        | JObject [ "Reference", JObject fields ] ->
+            let fq =
+                fields
+                |> List.tryPick (fun (k, v) ->
+                    match k, v with
+                    | "fqname", JString s -> Some s
+                    | "typeName", JString s -> Some s
+                    | _ -> None)
+
+            let onlyKnown =
+                fields
+                |> List.forall (fun (k, _) -> k = "fqname" || k = "typeName" || k = "args" || k = "typeParams" || k = "attributes")
+
+            let noArgs =
+                fields
+                |> List.forall (fun (k, v) ->
+                    match k, v with
+                    | ("args" | "typeParams"), JArray [] -> true
+                    | ("args" | "typeParams"), _ -> false
+                    | _ -> true)
+
+            if onlyKnown && noArgs then fq else None
+        | JArray [ JString "Reference"; JString fq; JArray [] ] -> Some fq
+        | JArray [ JString "Reference"; _; JString fq; JArray [] ] -> Some fq
+        | _ -> None
+
+    let private normalizeIrFqName (raw: string) : string =
+        // Normalize case-insensitive Morphir SDK segment casing (e.g. morphir/SDK:basics#bool vs morphir/sdk:basics#bool)
+        if raw.StartsWith("morphir/sdk:", StringComparison.OrdinalIgnoreCase) then
+            "morphir/SDK:" + raw.Substring("morphir/sdk:".Length)
+        else
+            raw
+
+    let private tryUnwrapExpressionBody (value: IrJson) : IrJson =
+        match value with
+        | JObject [ "ExpressionBody", JObject inner ] when
+            inner |> List.exists (fun (k, _) -> k = "body")
+            && inner |> List.exists (fun (k, _) -> k = "outputType")
+            ->
+            JObject inner
+        | other -> other
+
+    let private tryNormalizeLiteralNode (value: IrJson) : IrJson =
+        match value with
+        | JObject fields ->
+            let withoutAttrs = fields |> List.filter (fun (k, _) -> k <> "attributes")
+
+            match withoutAttrs with
+            | [ "literal", lit ] -> lit
+            | _ -> JObject withoutAttrs
+        | other -> other
+
+    let rec private canonicalIr (isV3: bool) (value: IrJson) : IrJson =
+        match tryShortReferenceFqName value with
+        | Some fq when not isV3 -> JString(normalizeIrFqName fq)
+        | _ ->
+            match value with
+            | JArray items -> JArray(items |> List.map (canonicalIr isV3))
+            | JObject members ->
+                let unwrapped =
+                    if not isV3 then
+                        tryUnwrapExpressionBody (JObject members)
+                    else
+                        JObject members
+
+                match unwrapped with
+                | JObject unwrappedMembers ->
+                    let filtered =
+                        if not isV3 then
+                            unwrappedMembers |> List.filter (fun (k, _) -> k <> "attributes")
+                        else
+                            unwrappedMembers
+
+                    let normalized =
+                        filtered
+                        |> List.map (fun (k, v) ->
+                            let cv =
+                                match isV3, k, v with
+                                | false, "outputType", _ ->
+                                    match tryShortReferenceFqName v with
+                                    | Some fq -> JString(normalizeIrFqName fq)
+                                    | None ->
+                                        match v with
+                                        | JString s -> JString(normalizeIrFqName s)
+                                        | other -> canonicalIr isV3 other
+                                | false, "inputTypes", JArray [] -> JObject []
+                                | false, "inputTypes", JObject inputs ->
+                                    JObject(
+                                        inputs
+                                        |> List.map (fun (name, tpe) -> name, canonicalIr isV3 tpe)
+                                        |> List.sortWith (fun (a, _) (b, _) -> StringComparer.Ordinal.Compare(a, b))
+                                    )
+                                | false, "Literal", _ ->
+                                    canonicalIr isV3 (tryNormalizeLiteralNode v)
+                                | true, ("modules" | "types" | "values"), JArray entries when
+                                    entries
+                                    |> List.forall (function
+                                        | JArray [ _; _ ] -> true
+                                        | _ -> false)
+                                    ->
+                                    let sorted =
+                                        entries
+                                        |> List.map (canonicalIr isV3)
+                                        |> List.sortWith (fun a b ->
+                                            let keyOf e =
+                                                match e with
+                                                | JArray [ first; _ ] -> toJsonText false first
+                                                | other -> toJsonText false other
+
+                                            StringComparer.Ordinal.Compare(keyOf a, keyOf b))
+
+                                    JArray sorted
+                                | _ -> canonicalIr isV3 v
+
+                            k, cv)
+                        |> List.sortWith (fun (a, _) (b, _) -> StringComparer.Ordinal.Compare(a, b))
+
+                    JObject normalized
+                | other -> canonicalIr isV3 other
+            | other -> other
+
+    let rec private firstIrDiff (path: string) (left: IrJson) (right: IrJson) : string option =
+        match left, right with
+        | JObject lm, JObject rm ->
+            let lNames = lm |> List.map fst
+            let rNames = rm |> List.map fst
+            let missing = lNames |> List.tryFind (fun n -> not (List.contains n rNames))
+            let extra = rNames |> List.tryFind (fun n -> not (List.contains n lNames))
+
+            match missing, extra with
+            | Some m, _ -> Some $"at {path}/{m}: missing expected member '{m}'"
+            | None, Some e -> Some $"at {path}/{e}: unexpected member '{e}'"
+            | None, None ->
+                List.zip lm rm
+                |> List.tryPick (fun ((name, lv), (_, rv)) -> firstIrDiff $"{path}/{name}" lv rv)
+        | JArray la, JArray ra ->
+            if la.Length <> ra.Length then
+                Some $"at {path}: expected array of length {la.Length}, found {ra.Length}"
+            else
+                List.zip la ra
+                |> List.indexed
+                |> List.tryPick (fun (i, (lv, rv)) -> firstIrDiff $"{path}[{i}]" lv rv)
+        | JString ls, JString rs ->
+            if String.Equals(ls, rs, StringComparison.Ordinal) then
+                None
+            else
+                Some $"at {path}: expected \"{ls}\", found \"{rs}\""
+        | _ when left = right -> None
+        | _ -> Some $"at {path}: expected {toJsonText false left}, found {toJsonText false right}"
+
+    /// <summary>Semantic IR comparator supporting Morphir IR v3 and v4 equivalence rules.</summary>
+    let compareIrSemantic (irVersion: string option) (expected: byte array) (actual: byte array) : Result<unit, string> =
+        try
+            use expDoc = JsonDocument.Parse expected
+
+            try
+                use actDoc = JsonDocument.Parse actual
+
+                let isV3 =
+                    match irVersion with
+                    | Some v when v.StartsWith("3", StringComparison.Ordinal) -> true
+                    | _ ->
+                        match expDoc.RootElement.TryGetProperty "formatVersion" with
+                        | true, fv when fv.ValueKind = JsonValueKind.Number ->
+                            match fv.TryGetInt32() with
+                            | true, 3 -> true
+                            | _ -> false
+                        | _ -> false
+
+                let cExp = canonicalIr isV3 (ofJsonElement expDoc.RootElement)
+                let cAct = canonicalIr isV3 (ofJsonElement actDoc.RootElement)
+
+                match firstIrDiff "$" cExp cAct with
+                | None -> Ok()
+                | Some reason ->
+                    let diff = lineDiff (toJsonText true cExp) (toJsonText true cAct)
+                    Error(boundDiff $"{reason}\n{diff}")
+            with :? JsonException as ex ->
+                Error $"Actual IR output is not valid JSON: {ex.Message}"
+        with :? JsonException as ex ->
+            Error $"Expected IR payload is not valid JSON: {ex.Message}"
+
+    let rec private canonicalIonKey (value: IonValue) : string =
+        let ann =
+            value.Annotations
+            |> List.map (function
+                | IonSymbol.Text s -> s
+                | IonSymbol.Zero -> "$0")
+            |> fun items -> String.Join("::", items)
+
+        let body =
+            match value.Data with
+            | IonData.Null nt -> $"null.{nt}"
+            | IonData.Bool b -> if b then "true" else "false"
+            | IonData.Int i -> i.ToString(CultureInfo.InvariantCulture)
+            | IonData.Float f -> BitConverter.DoubleToInt64Bits(f.Value).ToString(CultureInfo.InvariantCulture)
+            | IonData.Decimal d -> $"{d.Coefficient}e{-d.Scale}:{d.IsNegativeZero}"
+            | IonData.Timestamp t -> t.Text
+            | IonData.Symbol(IonSymbol.Text s) -> $"'{s}'"
+            | IonData.Symbol IonSymbol.Zero -> "$0"
+            | IonData.String s -> $"\"{s}\""
+            | IonData.Clob bs -> "clob:" + Convert.ToHexStringLower bs
+            | IonData.Blob bs -> "blob:" + Convert.ToHexStringLower bs
+            | IonData.List items -> "[" + String.Join(",", items |> List.map canonicalIonKey) + "]"
+            | IonData.Sexp items -> "(" + String.Join(" ", items |> List.map canonicalIonKey) + ")"
+            | IonData.Struct fields ->
+                let sorted =
+                    fields
+                    |> List.map (fun (k, v) ->
+                        let ks =
+                            match k with
+                            | IonSymbol.Text s -> s
+                            | IonSymbol.Zero -> "$0"
+
+                        $"{ks}:{canonicalIonKey v}")
+                    |> List.sortWith (fun a b -> StringComparer.Ordinal.Compare(a, b))
+
+                "{" + String.Join(",", sorted) + "}"
+
+        if String.IsNullOrEmpty ann then body else $"{ann}::{body}"
+
+    let rec private canonicalizeIon (value: IonValue) : IonValue =
+        let data =
+            match value.Data with
+            | IonData.List items -> IonData.List(items |> List.map canonicalizeIon)
+            | IonData.Sexp items -> IonData.Sexp(items |> List.map canonicalizeIon)
+            | IonData.Struct fields ->
+                let sorted =
+                    fields
+                    |> List.map (fun (k, v) -> k, canonicalizeIon v)
+                    |> List.sortWith (fun (k1, v1) (k2, v2) ->
+                        let s1 =
+                            match k1 with
+                            | IonSymbol.Text s -> s
+                            | IonSymbol.Zero -> ""
+
+                        let s2 =
+                            match k2 with
+                            | IonSymbol.Text s -> s
+                            | IonSymbol.Zero -> ""
+
+                        let c = StringComparer.Ordinal.Compare(s1, s2)
+
+                        if c <> 0 then
+                            c
+                        else
+                            StringComparer.Ordinal.Compare(canonicalIonKey v1, canonicalIonKey v2))
+
+                IonData.Struct sorted
+            | other -> other
+
+        { value with Data = data }
+
+    /// <summary>Ion data-model comparator (supports Ion text and binary).</summary>
+    let compareIon (expected: byte array) (actual: byte array) : Result<unit, string> =
+        match IonReader.read IonReadLimits.defaults (ReadOnlyMemory expected) with
+        | Error err -> Error $"Expected Ion payload is invalid: {IonReadError.describe err}"
+        | Ok expValues ->
+            match IonReader.read IonReadLimits.defaults (ReadOnlyMemory actual) with
+            | Error err -> Error $"Actual Ion output is invalid: {IonReadError.describe err}"
+            | Ok actValues ->
+                let cExp = expValues |> List.map canonicalizeIon
+                let cAct = actValues |> List.map canonicalizeIon
+
+                if cExp = cAct then
+                    Ok()
+                else
+                    let expStr = String.Join("\n", cExp |> List.map canonicalIonKey)
+                    let actStr = String.Join("\n", cAct |> List.map canonicalIonKey)
+                    Error(lineDiff expStr actStr)
+
+    /// <summary>Diagnostic expectation comparator.</summary>
+    let compareDiagnostic
+        (expectedBytes: byte array)
+        (observed: ObservedDiagnostic list)
+        (actualFileBytes: byte array option)
+        : Result<unit, string> =
+        try
+            use expDoc = JsonDocument.Parse expectedBytes
+            let root = expDoc.RootElement
+
+            if root.ValueKind <> JsonValueKind.Object then
+                Error "Expected diagnostic payload must be a JSON object."
+            else
+                let readOpt (name: string) =
+                    match root.TryGetProperty name with
+                    | true, v when v.ValueKind = JsonValueKind.String -> Some(v.GetString() |> Option.ofObj |> Option.defaultValue "")
+                    | _ -> None
+
+                let expCode = readOpt "code"
+                let expStage = readOpt "stage"
+                let expCursor = readOpt "cursor"
+                let expMessage = readOpt "message"
+
+                let parseDiagsFromBytes (bytes: byte array) : ObservedDiagnostic list =
+                    try
+                        use d = JsonDocument.Parse bytes
+
+                        let parseOne (el: JsonElement) =
+                            if el.ValueKind <> JsonValueKind.Object then
+                                None
+                            else
+                                let getS (n: string) =
+                                    match el.TryGetProperty n with
+                                    | true, v when v.ValueKind = JsonValueKind.String -> Option.ofObj (v.GetString())
+                                    | _ -> None
+
+                                match getS "code" with
+                                | Some code ->
+                                    Some
+                                        {
+                                            Code = code
+                                            Stage = getS "stage"
+                                            Cursor = getS "cursor"
+                                            Message = getS "message" |> Option.defaultValue ""
+                                        }
+                                | None -> None
+
+                        if d.RootElement.ValueKind = JsonValueKind.Array then
+                            [
+                                for item in d.RootElement.EnumerateArray() do
+                                    match parseOne item with
+                                    | Some x -> yield x
+                                    | None -> ()
+                            ]
+                        else
+                            match parseOne d.RootElement with
+                            | Some x -> [ x ]
+                            | None -> []
+                    with _ ->
+                        []
+
+                let candidates =
+                    if not (List.isEmpty observed) then
+                        observed
+                    else
+                        match actualFileBytes with
+                        | Some bs -> parseDiagsFromBytes bs
+                        | None -> []
+
+                let matches (d: ObservedDiagnostic) =
+                    let codeOk =
+                        match expCode with
+                        | None -> true
+                        | Some c -> String.Equals(d.Code, c, StringComparison.Ordinal)
+
+                    let stageOk =
+                        match expStage with
+                        | None -> true
+                        | Some s -> d.Stage = Some s
+
+                    let cursorOk =
+                        match expCursor with
+                        | None -> true
+                        | Some c -> d.Cursor = Some c
+
+                    let messageOk =
+                        match expMessage with
+                        | None -> true
+                        | Some m -> d.Message.Contains(m, StringComparison.Ordinal)
+
+                    codeOk && stageOk && cursorOk && messageOk
+
+                if candidates |> List.exists matches then
+                    Ok()
+                else
+                    let expectedSummary = Encoding.UTF8.GetString(expectedBytes).Trim()
+
+                    let actualSummary =
+                        if List.isEmpty candidates then
+                            "(none)"
+                        else
+                            candidates
+                            |> List.map (fun d ->
+                                let stage = d.Stage |> Option.defaultValue "null"
+                                let cursor = d.Cursor |> Option.defaultValue "null"
+                                $"{{ code=\"{d.Code}\", stage={stage}, cursor={cursor}, message=\"{d.Message}\" }}")
+                            |> fun xs -> String.Join("; ", xs)
+
+                    Error(boundDiff $"Diagnostic expectation not satisfied.\n- expected: {expectedSummary}\n+ observed: {actualSummary}")
+        with :? JsonException as ex ->
+            Error $"Expected diagnostic payload is not valid JSON: {ex.Message}"
+
+/// <summary>Result of preparing an isolated workspace for inverted-control bindings.</summary>
+type PrepareResult =
+    {
+        WorkDir: string
+        IndexPath: string
+        Index: PreparedIndex
+    }
+
+    override this.ToString() = $"Prepared {this.Index.Cases.Length} cases in {this.WorkDir}"
+
+/// <summary>Inverted-control <c>prepare</c> and independent <c>verify</c> operations.</summary>
+[<RequireQualifiedAccess>]
+module MckWorkspace =
+    /// <summary>
+    /// Prepares an isolated workspace containing a path-only <c>index.json</c> and raw <c>in/&lt;caseId&gt;/...</c>
+    /// files for all cases matching <paramref name="claims"/>, stripping all <c>#!expect</c> data.
+    /// </summary>
+    [<CompiledName("Prepare")>]
+    let prepare (kit: LoadedMckKit, claims: CapabilityClaimSet, outDir: string) : Result<PrepareResult, string> =
+        let selected =
+            kit.AllCases
+            |> List.filter (fun c -> CapabilityResolution.isCaseRequired claims c.Meta.Requires)
+
+        if List.isEmpty selected then
+            Error "No cases were selected by the provided capability claims."
+        else
+            let fullOut = Path.GetFullPath outDir
+            let inRoot = Path.Combine(fullOut, "in")
+
+            if Directory.Exists inRoot then
+                Directory.Delete(inRoot, recursive = true)
+
+            Directory.CreateDirectory inRoot |> ignore
+
+            let preparedCases = ResizeArray<PreparedCase>()
+            let mutable err: string option = None
+
+            for c in selected do
+                if err.IsNone then
+                    let caseInputs = ResizeArray<PreparedInputFile>()
+
+                    for inp in c.Inputs do
+                        if err.IsNone then
+                            match MckParser.materializePayloadBytes kit.KitRoot inp with
+                            | Error msg -> err <- Some $"Case '{c.Id}' input '{inp.Path}': {msg}"
+                            | Ok bytes ->
+                                let relMat = $"in/{c.Id}/{inp.Path}"
+                                let fullMat = Path.GetFullPath(Path.Combine(fullOut, relMat.Replace('/', Path.DirectorySeparatorChar)))
+
+                                if not (MckParser.isPathConfined inRoot fullMat) then
+                                    err <- Some $"Case '{c.Id}' input '{inp.Path}' escapes workspace in/ directory."
+                                else
+                                    match Path.GetDirectoryName fullMat with
+                                    | null -> ()
+                                    | dir -> Directory.CreateDirectory dir |> ignore
+
+                                    File.WriteAllBytes(fullMat, bytes)
+
+                                    caseInputs.Add
+                                        {
+                                            LogicalPath = inp.Path
+                                            MaterializedPath = relMat
+                                            Encoding = inp.Encoding
+                                        }
+
+                    if err.IsNone then
+                        preparedCases.Add
+                            {
+                                CaseId = c.Id
+                                Title = c.Title
+                                Requires = c.Meta.Requires
+                                Operation = c.Meta.Operation
+                                Driver = c.Meta.Driver
+                                Node = c.Meta.Node
+                                IrVersion = c.Meta.IrVersion
+                                Parameters = c.Meta.Parameters
+                                Inputs = List.ofSeq caseInputs
+                            }
+
+            match err with
+            | Some msg -> Error msg
+            | None ->
+                let index: PreparedIndex =
+                    {
+                        Schema = MckContract.IndexSchemaUrl
+                        KitDigest = kit.KitDigest
+                        Claims = claims
+                        Cases = List.ofSeq preparedCases
+                    }
+
+                let indexPath = Path.Combine(fullOut, "index.json")
+                MckJsonCodec.writeFileAtomic (indexPath, MckJsonCodec.serializePreparedIndex index)
+
+                Ok
+                    {
+                        WorkDir = fullOut
+                        IndexPath = indexPath
+                        Index = index
+                    }
+
+    /// <summary>Resolves an observation output path strictly confined under <c>&lt;work&gt;/actual/</c>.</summary>
+    let private resolveConfinedActualPath (workDir: string) (relPath: string) : Result<string, string> =
+        match MckParser.validateRelativePath relPath with
+        | Error msg -> Error $"Path confinement error for '{relPath}': {msg}"
+        | Ok clean ->
+            if not (clean.StartsWith("actual/", StringComparison.Ordinal)) && clean <> "actual" then
+                Error $"Path confinement error: '{relPath}' must reside under 'actual/'."
+            else
+                let actualRoot = Path.GetFullPath(Path.Combine(workDir, "actual"))
+                let fullTarget = Path.GetFullPath(Path.Combine(workDir, clean.Replace('/', Path.DirectorySeparatorChar)))
+
+                if not (MckParser.isPathConfined actualRoot fullTarget) && fullTarget <> actualRoot then
+                    Error $"Path confinement error: '{relPath}' escapes '{actualRoot}'."
+                else
+                    // Check symlink escape if exists
+                    if File.Exists fullTarget then
+                        let target = FileInfo(fullTarget).ResolveLinkTarget(returnFinalTarget = true)
+
+                        match target with
+                        | null -> Ok fullTarget
+                        | resolved when MckParser.isPathConfined actualRoot resolved.FullName -> Ok fullTarget
+                        | resolved ->
+                            Error $"Path confinement error: '{relPath}' resolves via symlink to '{resolved.FullName}' outside 'actual/'."
+                    elif Directory.Exists fullTarget then
+                        let target = DirectoryInfo(fullTarget).ResolveLinkTarget(returnFinalTarget = true)
+
+                        match target with
+                        | null -> Ok fullTarget
+                        | resolved when MckParser.isPathConfined actualRoot resolved.FullName || resolved.FullName = actualRoot -> Ok fullTarget
+                        | resolved ->
+                            Error $"Path confinement error: '{relPath}' resolves via symlink to '{resolved.FullName}' outside 'actual/'."
+                    else
+                        Ok fullTarget
+
+    let private gradeCase
+        (kit: LoadedMckKit)
+        (workDir: string)
+        (caseItem: MckCase)
+        (record: ObservationRecord)
+        : Result<unit, string * string option> =
+        // Timeout and SandboxRefused are always runner/target errors
+        match record.Status with
+        | ObservationStatus.Timeout ->
+            let msg = record.ErrorMessage |> Option.defaultValue "Case execution timed out."
+            Error(msg, None)
+        | ObservationStatus.SandboxRefused ->
+            let msg = record.ErrorMessage |> Option.defaultValue "Sandbox refused operation."
+            Error(msg, None)
+        | _ ->
+            let hasOnlyDiagnosticExpects =
+                not (List.isEmpty caseItem.Expectations)
+                && caseItem.Expectations
+                   |> List.forall (fun e -> e.Compare = Some CompareMode.Diagnostic)
+
+            if record.Status = ObservationStatus.Error && not hasOnlyDiagnosticExpects then
+                let msg = record.ErrorMessage |> Option.defaultValue "Target reported an execution error."
+                Error(msg, None)
+            elif List.isEmpty caseItem.Expectations then
+                Ok()
+            else
+                let nonDiagCount =
+                    caseItem.Expectations
+                    |> List.filter (fun e -> e.Compare <> Some CompareMode.Diagnostic)
+                    |> List.length
+
+                let rec checkExpects (remaining: PayloadBlock list) : Result<unit, string * string option> =
+                    match remaining with
+                    | [] -> Ok()
+                    | exp :: tail ->
+                        match MckParser.materializePayloadBytes kit.KitRoot exp with
+                        | Error msg -> Error($"Failed to materialize expectation '{exp.Path}': {msg}", None)
+                        | Ok expBytes ->
+                            let mode = exp.Compare |> Option.defaultValue CompareMode.Exact
+
+                            let tryReadActualBytes () : Result<byte array option, string> =
+                                // Priority: outputDir/<exp.Path>, then outputPath (if single non-diag expect), then actual/<caseId>/<exp.Path>
+                                match record.OutputDir with
+                                | Some outDir ->
+                                    let rel = $"{outDir.TrimEnd('/')}/{exp.Path}"
+
+                                    resolveConfinedActualPath workDir rel
+                                    |> Result.map (fun full -> if File.Exists full then Some(File.ReadAllBytes full) else None)
+                                | None ->
+                                    match record.OutputPath with
+                                    | Some outPath when nonDiagCount <= 1 ->
+                                        resolveConfinedActualPath workDir outPath
+                                        |> Result.map (fun full -> if File.Exists full then Some(File.ReadAllBytes full) else None)
+                                    | _ ->
+                                        let fallback = $"actual/{caseItem.Id}/{exp.Path}"
+
+                                        resolveConfinedActualPath workDir fallback
+                                        |> Result.map (fun full -> if File.Exists full then Some(File.ReadAllBytes full) else None)
+
+                            match mode with
+                            | CompareMode.Diagnostic ->
+                                match tryReadActualBytes () with
+                                | Error msg -> Error(msg, None)
+                                | Ok maybeBytes ->
+                                    match MckComparators.compareDiagnostic expBytes record.Diagnostics maybeBytes with
+                                    | Ok() -> checkExpects tail
+                                    | Error diff -> Error($"Diagnostic mismatch for '{exp.Path}'.", Some diff)
+                            | _ ->
+                                match tryReadActualBytes () with
+                                | Error msg -> Error(msg, None)
+                                | Ok None ->
+                                    Error($"Missing actual output file for expectation '{exp.Path}'.", None)
+                                | Ok(Some actBytes) ->
+                                    let cmpRes =
+                                        match mode with
+                                        | CompareMode.Exact -> MckComparators.compareExact expBytes actBytes
+                                        | CompareMode.Json -> MckComparators.compareJson expBytes actBytes
+                                        | CompareMode.IrSemantic -> MckComparators.compareIrSemantic caseItem.Meta.IrVersion expBytes actBytes
+                                        | CompareMode.Ion -> MckComparators.compareIon expBytes actBytes
+                                        | CompareMode.Diagnostic -> Ok()
+
+                                    match cmpRes with
+                                    | Ok() -> checkExpects tail
+                                    | Error diff ->
+                                        Error($"Output mismatch for '{exp.Path}' (compare={mode.WireValue}).", Some diff)
+
+                checkExpects caseItem.Expectations
+
+    /// <summary>
+    /// Independently reloads and verifies <c>&lt;work&gt;/observations.json</c> against <paramref name="kit"/>,
+    /// checks digest, inventory, and path confinement, grades every case, and optionally writes <c>report.json</c>.
+    /// </summary>
+    [<CompiledName("Verify")>]
+    let verify
+        (
+            kit: LoadedMckKit,
+            workDir: string,
+            checkUnderclaims: bool,
+            reportPath: string | null
+        ) : Result<VerificationReport, string> =
+        let fullWork = Path.GetFullPath workDir
+        let obsPath = Path.Combine(fullWork, "observations.json")
+
+        if not (File.Exists obsPath) then
+            Error $"Observations file '{obsPath}' does not exist."
+        else
+            match MckJsonCodec.parseObservations (File.ReadAllBytes obsPath) with
+            | Error msg -> Error msg
+            | Ok obs ->
+                if obs.KitDigest <> kit.KitDigest then
+                    Error $"Kit digest mismatch: observations recorded '{obs.KitDigest}', kit digest is '{kit.KitDigest}'."
+                else
+                    // Check duplicate case IDs & pre-validate all outputPath / outputDir confinement BEFORE reading any files
+                    let byCaseId = Dictionary<string, ObservationRecord>(StringComparer.Ordinal)
+                    let mutable preError: string option = None
+
+                    for record in obs.Records do
+                        if preError.IsNone then
+                            if not (byCaseId.TryAdd(record.CaseId, record)) then
+                                preError <- Some $"Duplicate observation record for case '{record.CaseId}'."
+                            else
+                                match record.OutputPath with
+                                | Some p ->
+                                    match resolveConfinedActualPath fullWork p with
+                                    | Error msg -> preError <- Some msg
+                                    | Ok _ -> ()
+                                | None -> ()
+
+                                if preError.IsNone then
+                                    match record.OutputDir with
+                                    | Some d ->
+                                        match resolveConfinedActualPath fullWork d with
+                                        | Error msg -> preError <- Some msg
+                                        | Ok _ -> ()
+                                    | None -> ()
+
+                    match preError with
+                    | Some msg -> Error msg
+                    | None ->
+                        let results = ResizeArray<CaseResult>()
+
+                        for c in kit.AllCases do
+                            let isRequired = CapabilityResolution.isCaseRequired obs.Claims c.Meta.Requires
+
+                            match isRequired, byCaseId.TryGetValue c.Id with
+                            | true, (false, _) ->
+                                results.Add
+                                    {
+                                        CaseId = c.Id
+                                        Requires = c.Meta.Requires
+                                        Verdict = CaseVerdict.Fail
+                                        Message = Some $"Missing required observation for case '{c.Id}'."
+                                        Diff = None
+                                        Diagnostics = []
+                                    }
+                            | true, (true, record) ->
+                                match gradeCase kit fullWork c record with
+                                | Ok() ->
+                                    results.Add
+                                        {
+                                            CaseId = c.Id
+                                            Requires = c.Meta.Requires
+                                            Verdict = CaseVerdict.Pass
+                                            Message = None
+                                            Diff = None
+                                            Diagnostics = record.Diagnostics
+                                        }
+                                | Error(msg, diff) ->
+                                    let verdict =
+                                        match record.Status with
+                                        | ObservationStatus.Timeout
+                                        | ObservationStatus.SandboxRefused -> CaseVerdict.Error
+                                        | ObservationStatus.Error when diff.IsNone -> CaseVerdict.Error
+                                        | _ -> CaseVerdict.Fail
+
+                                    results.Add
+                                        {
+                                            CaseId = c.Id
+                                            Requires = c.Meta.Requires
+                                            Verdict = verdict
+                                            Message = Some msg
+                                            Diff = diff
+                                            Diagnostics = record.Diagnostics
+                                        }
+                            | false, (true, record) when checkUnderclaims ->
+                                match gradeCase kit fullWork c record with
+                                | Ok() ->
+                                    results.Add
+                                        {
+                                            CaseId = c.Id
+                                            Requires = c.Meta.Requires
+                                            Verdict = CaseVerdict.UnderClaim
+                                            Message = Some $"Unclaimed case '{c.Id}' passed; claim exclusion may be stale."
+                                            Diff = None
+                                            Diagnostics = record.Diagnostics
+                                        }
+                                | Error _ ->
+                                    results.Add
+                                        {
+                                            CaseId = c.Id
+                                            Requires = c.Meta.Requires
+                                            Verdict = CaseVerdict.NotClaimed
+                                            Message = None
+                                            Diff = None
+                                            Diagnostics = record.Diagnostics
+                                        }
+                            | false, _ ->
+                                results.Add
+                                    {
+                                        CaseId = c.Id
+                                        Requires = c.Meta.Requires
+                                        Verdict = CaseVerdict.NotClaimed
+                                        Message = None
+                                        Diff = None
+                                        Diagnostics = []
+                                    }
+
+                        let resultList = List.ofSeq results
+
+                        let summary: VerificationSummary =
+                            {
+                                Total = resultList.Length
+                                Passed = resultList |> List.filter (fun r -> r.Verdict = CaseVerdict.Pass) |> List.length
+                                Failed = resultList |> List.filter (fun r -> r.Verdict = CaseVerdict.Fail) |> List.length
+                                NotClaimed = resultList |> List.filter (fun r -> r.Verdict = CaseVerdict.NotClaimed) |> List.length
+                                Errors = resultList |> List.filter (fun r -> r.Verdict = CaseVerdict.Error) |> List.length
+                                UnderClaims = resultList |> List.filter (fun r -> r.Verdict = CaseVerdict.UnderClaim) |> List.length
+                            }
+
+                        // Capability rollups for all capabilities referenced in the kit
+                        let allCapIds =
+                            kit.AllCases
+                            |> List.collect (fun c -> c.Meta.Requires)
+                            |> List.distinct
+                            |> List.sort
+
+                        let capabilities =
+                            allCapIds
+                            |> List.map (fun capId ->
+                                let claimed = CapabilityResolution.isClaimed obs.Claims capId
+                                let relevant = resultList |> List.filter (fun r -> List.contains capId r.Requires)
+
+                                let reqCases =
+                                    relevant
+                                    |> List.filter (fun r -> CapabilityResolution.isCaseRequired obs.Claims r.Requires)
+
+                                let passed = reqCases |> List.filter (fun r -> r.Verdict = CaseVerdict.Pass) |> List.length
+
+                                let failed =
+                                    reqCases
+                                    |> List.filter (fun r -> r.Verdict = CaseVerdict.Fail || r.Verdict = CaseVerdict.Error)
+                                    |> List.length
+
+                                let skipped =
+                                    relevant
+                                    |> List.filter (fun r -> r.Verdict = CaseVerdict.NotClaimed)
+                                    |> List.length
+
+                                let underClaims =
+                                    relevant
+                                    |> List.filter (fun r -> r.Verdict = CaseVerdict.UnderClaim)
+                                    |> List.length
+
+                                let capSummary =
+                                    {
+                                        Id = capId
+                                        Claimed = claimed
+                                        RequiredCount = reqCases.Length
+                                        PassedCount = passed
+                                        FailedCount = failed
+                                        SkippedCount = if claimed then 0 else skipped
+                                        UnderClaimCount = underClaims
+                                        Qualified = false
+                                    }
+
+                                { capSummary with
+                                    Qualified = MckContractRules.isCapabilityQualified capSummary
+                                })
+
+                        let qualified = MckContractRules.isReportQualified summary
+
+                        let report: VerificationReport =
+                            {
+                                Schema = MckContract.ReportSchemaUrl
+                                ContractFamilyVersion = MckContract.ContractFamilyVersion
+                                KitDigest = kit.KitDigest
+                                Target = obs.Target
+                                Claims = obs.Claims
+                                Qualified = qualified
+                                Summary = summary
+                                Capabilities = capabilities
+                                Results = resultList
+                            }
+
+                        match reportPath with
+                        | null -> ()
+                        | p when String.IsNullOrWhiteSpace p -> ()
+                        | p -> MckJsonCodec.writeFileAtomic (p, MckJsonCodec.serializeReport report)
+
+                        Ok report
