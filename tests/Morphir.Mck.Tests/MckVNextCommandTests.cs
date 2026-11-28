@@ -654,6 +654,45 @@ public sealed class MckVNextCommandTests
     }
 
     [Test]
+    public async Task ManagedProcessRejectsNegativeAndCapsOversizedTimeoutOverrides()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        await using var sb = TestSandbox.Create("mck-vnext-timeout-override-");
+        var scriptPath = sb.PathOf("silent.sh");
+        File.WriteAllText(scriptPath, """
+            #!/bin/sh
+            sleep 30
+            """);
+
+        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh")
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add(scriptPath);
+
+        using var proc = new ManagedProcess(psi, timeoutMs: 250, maxStderrBytes: 65_536, CancellationToken.None);
+
+        // Negative / zero timeout overrides must be rejected rather than disabling CancelAfter (-1 = Timeout.Infinite)
+        Action negLine = () => proc.ReadLine(-1);
+        negLine.Should().Throw<MckSandboxRefusedException>();
+
+        Action zeroFrame = () => proc.ReadFrame(0);
+        zeroFrame.Should().Throw<MckSandboxRefusedException>();
+
+        Action negWait = () => proc.WaitExit(-1);
+        negWait.Should().Throw<MckSandboxRefusedException>();
+
+        // Oversized timeout override must be capped to the process's configured timeoutMs (250ms)
+        Action cappedRead = () => proc.ReadLine(60_000);
+        cappedRead.Should().Throw<MckDriverTimeoutException>().WithMessage("*250 ms*");
+    }
+
+    [Test]
     public async Task HelpListsAllVNextSubcommands()
     {
         var help = await RunAsync("--help");

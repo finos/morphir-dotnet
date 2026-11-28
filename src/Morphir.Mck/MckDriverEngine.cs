@@ -28,6 +28,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         var limits = host.Limits;
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(limits.EffectiveScriptTimeout);
+        host.BindScriptDeadline(timeoutCts.Token);
 
         try
         {
@@ -381,7 +382,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         }));
         obj.FastSetDataProperty("readLine", new ClrFunction(engine, "readLine", (_, args) =>
         {
-            int? timeout = args.At(0).IsNumber() ? (int)args.At(0).AsNumber() : null;
+            var timeout = ExtractOptionalTimeout(args.At(0), "process.readLine");
             var line = proc.ReadLine(timeout);
             return line is null ? JsValue.Null : new JsString(line);
         }));
@@ -396,7 +397,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         }));
         obj.FastSetDataProperty("readFrame", new ClrFunction(engine, "readFrame", (_, args) =>
         {
-            int? timeout = args.At(0).IsNumber() ? (int)args.At(0).AsNumber() : null;
+            var timeout = ExtractOptionalTimeout(args.At(0), "process.readFrame");
             var bytes = proc.ReadFrame(timeout);
             return bytes is null ? JsValue.Null : new JsString(Encoding.UTF8.GetString(bytes));
         }));
@@ -417,7 +418,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         }));
         obj.FastSetDataProperty("waitExit", new ClrFunction(engine, "waitExit", (_, args) =>
         {
-            int? timeout = args.At(0).IsNumber() ? (int)args.At(0).AsNumber() : null;
+            var timeout = ExtractOptionalTimeout(args.At(0), "process.waitExit");
             var res = proc.WaitExit(timeout);
             var jsRes = new JsObject(engine);
             jsRes.FastSetDataProperty("exitCode", new JsNumber(res.ExitCode));
@@ -464,6 +465,21 @@ public sealed class JintScriptEngine : IMckScriptEngine
             return jsRes;
         }));
         return obj;
+    }
+
+    private static int? ExtractOptionalTimeout(JsValue arg, string opName)
+    {
+        if (arg.IsUndefined() || arg.IsNull())
+            return null;
+
+        if (!arg.IsNumber())
+            throw new MckSandboxRefusedException($"{opName}: timeoutMs must be a positive finite number.");
+
+        var raw = arg.AsNumber();
+        if (!double.IsFinite(raw) || raw <= 0)
+            throw new MckSandboxRefusedException($"{opName}: timeoutMs must be a positive finite number (got {raw}).");
+
+        return raw >= int.MaxValue ? int.MaxValue : (int)raw;
     }
 
     private static TargetIdentity ExtractTarget(JsValue arg, TargetIdentity fallback)

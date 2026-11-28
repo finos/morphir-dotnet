@@ -40,6 +40,7 @@ public sealed class MckCaseHost : IDisposable
     private readonly string _sandboxContainerRoot;
     private readonly MckDriverLimits _limits;
     private readonly CancellationToken _ct;
+    private CancellationToken _scriptDeadlineCt;
     private readonly List<string> _sandboxRoots = [];
     private readonly List<ManagedProcess> _spawnedProcesses = [];
     private readonly List<IDisposable> _mepSessions = [];
@@ -75,6 +76,9 @@ public sealed class MckCaseHost : IDisposable
     public IReadOnlyList<ObservedEvent> Events => _events;
     public IReadOnlyList<ObservedDiagnostic> Diagnostics => _diagnostics;
     public IReadOnlyList<string> WrittenActualRelativePaths => _writtenActualRelativePaths;
+
+    internal void BindScriptDeadline(CancellationToken scriptDeadlineCt) =>
+        _scriptDeadlineCt = scriptDeadlineCt;
 
     public string? OutputDirRelative =>
         _writtenActualRelativePaths.Count > 0 ? $"actual/{_case.Id}" : null;
@@ -200,7 +204,7 @@ public sealed class MckCaseHost : IDisposable
                 psi.Environment[allowedVar] = value;
         }
 
-        var proc = new ManagedProcess(psi, effectiveTimeout, effectiveStderrCap, _ct);
+        var proc = new ManagedProcess(psi, effectiveTimeout, effectiveStderrCap, _ct, ManagedProcess.DefaultMaxLineBytes, _scriptDeadlineCt);
         _spawnedProcesses.Add(proc);
         return proc;
     }
@@ -567,20 +571,48 @@ public sealed class ManagedProcess : IDisposable
     private readonly int _maxStderrBytes;
     private readonly int _maxLineBytes;
     private readonly CancellationToken _ct;
+    private readonly CancellationToken _scriptDeadlineCt;
     private readonly MemoryStream _stderrBuffer = new();
     private readonly object _stderrLock = new();
     private readonly Task _stderrPump;
     private bool _disposed;
 
-    public ManagedProcess(ProcessStartInfo psi, int timeoutMs, int maxStderrBytes, CancellationToken ct, int maxLineBytes = DefaultMaxLineBytes)
+    public ManagedProcess(
+        ProcessStartInfo psi,
+        int timeoutMs,
+        int maxStderrBytes,
+        CancellationToken ct,
+        int maxLineBytes = DefaultMaxLineBytes,
+        CancellationToken scriptDeadlineCt = default)
     {
-        _timeoutMs = timeoutMs;
+        _timeoutMs = Math.Clamp(timeoutMs, 1, 120_000);
         _maxStderrBytes = maxStderrBytes;
         _maxLineBytes = Math.Max(64, maxLineBytes);
         _ct = ct;
+        _scriptDeadlineCt = scriptDeadlineCt;
         _process = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start process '{psi.FileName}'.");
         _stdout = new BufferedPipeStream(_process.StandardOutput.BaseStream);
         _stderrPump = Task.Run(PumpStderrAsync);
+    }
+
+    private CancellationTokenSource CreateBoundedTimeoutCts(int effectiveTimeoutMs)
+    {
+        var cts = _scriptDeadlineCt.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(_ct, _scriptDeadlineCt)
+            : CancellationTokenSource.CreateLinkedTokenSource(_ct);
+        cts.CancelAfter(effectiveTimeoutMs);
+        return cts;
+    }
+
+    private int ResolveBoundedTimeout(int? overrideTimeoutMs, string opName)
+    {
+        if (overrideTimeoutMs is null)
+            return _timeoutMs;
+
+        if (overrideTimeoutMs.Value <= 0)
+            throw new MckSandboxRefusedException($"{opName}: timeoutMs must be a positive integer (got {overrideTimeoutMs.Value}).");
+
+        return Math.Min(overrideTimeoutMs.Value, _timeoutMs);
     }
 
     public Stream StdinStream => _process.StandardInput.BaseStream;
@@ -629,8 +661,8 @@ public sealed class ManagedProcess : IDisposable
 
     public string? ReadLine(int? timeoutMs = null)
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
-        cts.CancelAfter(timeoutMs ?? _timeoutMs);
+        var effectiveTimeout = ResolveBoundedTimeout(timeoutMs, "process.readLine");
+        using var cts = CreateBoundedTimeoutCts(effectiveTimeout);
         try
         {
             return _stdout.ReadLineUtf8Async(_maxLineBytes, cts.Token).GetAwaiter().GetResult();
@@ -643,14 +675,13 @@ public sealed class ManagedProcess : IDisposable
         catch (OperationCanceledException) when (!_ct.IsCancellationRequested)
         {
             KillTree();
-            throw new MckDriverTimeoutException($"process.readLine exceeded timeout of {timeoutMs ?? _timeoutMs} ms.");
+            throw new MckDriverTimeoutException($"process.readLine exceeded timeout of {effectiveTimeout} ms.");
         }
     }
 
     public void WriteFrame(byte[] utf8Body)
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
-        cts.CancelAfter(_timeoutMs);
+        using var cts = CreateBoundedTimeoutCts(_timeoutMs);
         try
         {
             ContentLengthFraming.WriteAsync(_process.StandardInput.BaseStream, utf8Body, cts.Token).GetAwaiter().GetResult();
@@ -664,8 +695,8 @@ public sealed class ManagedProcess : IDisposable
 
     public byte[]? ReadFrame(int? timeoutMs = null)
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
-        cts.CancelAfter(timeoutMs ?? _timeoutMs);
+        var effectiveTimeout = ResolveBoundedTimeout(timeoutMs, "process.readFrame");
+        using var cts = CreateBoundedTimeoutCts(effectiveTimeout);
         try
         {
             var frame = ContentLengthFraming.ReadAsync(_stdout, cts.Token).GetAwaiter().GetResult();
@@ -677,7 +708,7 @@ public sealed class ManagedProcess : IDisposable
         catch (OperationCanceledException) when (!_ct.IsCancellationRequested)
         {
             KillTree();
-            throw new MckDriverTimeoutException($"process.readFrame exceeded timeout of {timeoutMs ?? _timeoutMs} ms.");
+            throw new MckDriverTimeoutException($"process.readFrame exceeded timeout of {effectiveTimeout} ms.");
         }
     }
 
@@ -686,8 +717,7 @@ public sealed class ManagedProcess : IDisposable
 
     private void WriteBytesWithDeadline(byte[] bytes, string opName)
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
-        cts.CancelAfter(_timeoutMs);
+        using var cts = CreateBoundedTimeoutCts(_timeoutMs);
         try
         {
             var stdin = _process.StandardInput.BaseStream;
@@ -705,8 +735,7 @@ public sealed class ManagedProcess : IDisposable
     {
         var cap = Math.Clamp(maxBytes, 1, 16 * 1024 * 1024);
         var buf = new byte[cap];
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
-        cts.CancelAfter(_timeoutMs);
+        using var cts = CreateBoundedTimeoutCts(_timeoutMs);
         try
         {
             var read = _stdout.ReadAsync(buf.AsMemory(0, cap), cts.Token).AsTask().GetAwaiter().GetResult();
@@ -760,14 +789,13 @@ public sealed class ManagedProcess : IDisposable
 
     public ProcessExitResult WaitExit(int? overrideTimeoutMs = null)
     {
-        var limit = overrideTimeoutMs ?? _timeoutMs;
+        var limit = ResolveBoundedTimeout(overrideTimeoutMs, "process.waitExit");
         // Always close stdin and drain remaining stdout on exit-wait, even after streaming reads,
         // so targets waiting for EOF or writing past OS pipe capacity do not deadlock.
         try { _process.StandardInput.Close(); } catch { /* ignore */ }
         var stdoutTask = Task.Run(DrainRemainingStdoutAsync);
 
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
-        cts.CancelAfter(limit);
+        using var cts = CreateBoundedTimeoutCts(limit);
         var timedOut = false;
 
         try
