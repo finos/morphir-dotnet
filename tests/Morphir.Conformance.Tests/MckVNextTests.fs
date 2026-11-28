@@ -17,96 +17,6 @@ let private withSandbox (f: TestSandbox -> unit) =
     use sandbox = TestSandbox.Create("mck-vnext-tests-")
     f sandbox
 
-let private validGroupedMck =
-    """#!markdown
-
-# IR Value Spelling Fixtures
-
-This file exercises grouped cases, `#!defaults`, `#!markdown` prose with blank
-lines and non-executable code fences, and optional `#!end` spacing.
-
-```json
-{ "note": "This code fence inside #!markdown MUST NOT become a case input." }
-```
-
-#!defaults
-requires = ["ir.codec.v4.json.single.value", "ir.codec.v4.ion.single.value"]
-op = "ir.canonical"
-node = "Value"
-
-#!case values-0002 Variable spelling
-
-A bare variable reference in v4 IR.
-
-#!in value.ion
-x
-#!end
-
-#!expect canonical.json --compare exact
-{ "Variable": "x" }
-#!end
-
-#!case values-0011 Boolean literal
-#!in value.ion
-true
-#!expect canonical.json --compare json
-{ "Literal": { "BoolLiteral": true } }
-"""
-
-let private validBinaryAndExactMck =
-    """#!case values-0099 Reject UTF-8 BOM and preserve exact bytes
-
-#!meta
-requires = ["ir.codec.v4.json.single.value"]
-op = "ir.decode"
-
-#!in bom-empty.json --encoding hex
-ef bb bf 7b 7d
-#!end
-
-#!in no-newline.json --no-eof-newline
-{"Variable":"x"}
-#!end
-
-#!in windows.yaml --eol crlf
-Variable: x
-#!end
-
-#!in external.bin --ref assets/sample.bin
-
-#!expect trailing-blank.txt --compare exact
-line-1
-
-#!end
-
-#!expect diagnostic.json --compare diagnostic
-{ "code": "invalid_utf8_bom", "stage": "syntax" }
-#!end
-"""
-
-let private validShebangAndCustomEndMck =
-    """#!case py-0001 Shebang pass-through and custom end marker
-
-#!meta
-requires = ["ext.frontend.ir.feature.values.bool"]
-driver = "drivers/mep-compile.js"
-
-#!in project/main.py
-#!/usr/bin/env python3
-def always() -> bool:
-    return True
-#!end
-
-#!in project/literal-directives.txt --end END_LITERAL
-#!in this is literal payload text
-#!expect also literal text
-END_LITERAL
-
-#!expect ir.json --compare ir-semantic
-{ "formatVersion": 4 }
-#!end
-"""
-
 // PlatformSpecific: parser and check tests exercise real filesystem paths, CRLF materialization, and reference confinement.
 [<Tests>]
 let parserAndCheckTests =
@@ -115,7 +25,7 @@ let parserAndCheckTests =
         "MckVNext.Parser"
         [
             testCase "parses grouped cases, defaults, non-executable markdown, and optional #!end" (fun () ->
-                let parsed = MckParser.parseBytes "01-grouped-ir-cases.mck" (Encoding.UTF8.GetBytes validGroupedMck)
+                let parsed = MckParser.parseBytes "01-grouped-ir-cases.mck" (FixtureCatalog.ReadBytes FixtureCatalog.MckVNext.GroupedIrCases)
 
                 match parsed with
                 | Error errs -> failtest $"Expected Ok, got errors: {errs}"
@@ -142,7 +52,7 @@ let parserAndCheckTests =
                     let binBytes = [| 0x00uy; 0x01uy; 0xFFuy; 0x42uy |]
                     File.WriteAllBytes(Path.Combine(assetsDir, "sample.bin"), binBytes)
                     let mckPath = Path.Combine(sb.Root, "02-binary-and-exact.mck")
-                    File.WriteAllText(mckPath, validBinaryAndExactMck, UTF8Encoding false)
+                    File.WriteAllBytes(mckPath, FixtureCatalog.ReadBytes FixtureCatalog.MckVNext.BinaryAndExact)
 
                     match MckParser.loadAndCheckKit (sb.Root, null) with
                     | Error errs -> failtest $"Expected valid kit, got: {errs}"
@@ -160,7 +70,7 @@ let parserAndCheckTests =
                         Expect.equal (Encoding.UTF8.GetString(mat c.Expectations[0])) "line-1\n\n" "trailing blank line preserved"))
 
             testCase "preserves Unix shebang and custom --end terminator verbatim" (fun () ->
-                match MckParser.parseBytes "03-shebang.mck" (Encoding.UTF8.GetBytes validShebangAndCustomEndMck) with
+                match MckParser.parseBytes "03-shebang-and-custom-end.mck" (FixtureCatalog.ReadBytes FixtureCatalog.MckVNext.ShebangAndCustomEnd) with
                 | Error errs -> failtest $"Expected Ok, got: {errs}"
                 | Ok file ->
                     let c = file.Cases[0]
@@ -481,7 +391,7 @@ let prepareVerifyAndRenderTests =
                 withSandbox (fun sb ->
                     let kitDir = Path.Combine(sb.Root, "kit")
                     Directory.CreateDirectory kitDir |> ignore
-                    File.WriteAllText(Path.Combine(kitDir, "cases.mck"), validGroupedMck)
+                    File.WriteAllBytes(Path.Combine(kitDir, "cases.mck"), FixtureCatalog.ReadBytes FixtureCatalog.MckVNext.GroupedIrCases)
 
                     let kit =
                         match MckParser.loadAndCheckKit (kitDir, null) with
