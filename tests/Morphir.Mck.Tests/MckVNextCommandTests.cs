@@ -239,11 +239,7 @@ public sealed class MckVNextCommandTests
                 expectPath: "out.txt",
                 expectContent: "ok",
                 compareMode: "exact",
-                inlineScript: """
-                    export function run(ctx) {
-                        ctx.actual.writeText("out.txt", "ok\n");
-                    }
-                    """));
+                inlineScript: MckObservationsMother.WriteOkOutputDriver()));
 
         var first = await RunAsync(
             "run", "--kit", kitDir,
@@ -262,11 +258,7 @@ public sealed class MckVNextCommandTests
                 expectPath: "out.txt",
                 expectContent: "ok",
                 compareMode: "exact",
-                inlineScript: """
-                    export function run(ctx) {
-                        ctx.observe("noop", { ok: true });
-                    }
-                    """));
+                inlineScript: MckObservationsMother.NoopObserveDriver()));
 
         var second = await RunAsync(
             "run", "--kit", kitDir,

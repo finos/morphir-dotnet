@@ -274,7 +274,7 @@ let parserAndCheckTests =
                 withSandbox (fun sb ->
                     let assetsDir = Path.Combine(sb.Root, "assets")
                     Directory.CreateDirectory assetsDir |> ignore
-                    let binBytes = [| 0x00uy; 0x01uy; 0xFFuy; 0x42uy |]
+                    let binBytes = FixtureCatalog.ReadBytes FixtureCatalog.MckVNext.SampleBinary
                     File.WriteAllBytes(Path.Combine(assetsDir, "sample.bin"), binBytes)
                     let mckPath = Path.Combine(sb.Root, "02-binary-and-exact.mck")
                     File.WriteAllBytes(mckPath, FixtureCatalog.ReadBytes FixtureCatalog.MckVNext.BinaryAndExact)
@@ -950,8 +950,8 @@ let prepareVerifyAndRenderTests =
                     Directory.CreateDirectory driversDir |> ignore
                     let refDriverPath = Path.Combine(driversDir, "custom.js")
                     let extraDriverPath = Path.Combine(driversDir, "helper.js")
-                    File.WriteAllText(refDriverPath, "export function run() {}\n")
-                    File.WriteAllText(extraDriverPath, "export const helper = true;\n")
+                    File.WriteAllText(refDriverPath, MckObservationsMother.NoopDriver())
+                    File.WriteAllText(extraDriverPath, MckObservationsMother.HelperModule())
                     File.WriteAllText(Path.Combine(drvKitDir, "suite.mck"), MckKitMother.CliCompileCase("drv-1", "Driver test", driver = "drivers/custom.js"))
 
                     let drvKit =

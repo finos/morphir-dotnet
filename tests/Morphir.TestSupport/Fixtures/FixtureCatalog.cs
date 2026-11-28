@@ -1198,6 +1198,13 @@ public static class FixtureCatalog
             "70243a1d79a13d35b9d398b048008a97d9def02ce7d7b016056f8675c359acc2",
             Provenance);
 
+        /// <summary>Four-byte external binary payload referenced via <c>--ref assets/sample.bin</c> by <see cref="BinaryAndExact"/>.</summary>
+        public static FixtureEntry SampleBinary { get; } = new(
+            "four-byte external binary fixture referenced by 02-binary-and-exact.mck",
+            "MckVNext/assets/sample.bin",
+            "a2162351ac0decad9154b87151d5d9c7e1db55cec75914268e2a5b50ae6ea27d",
+            Provenance);
+
         /// <summary>MCK vNext case exercising Unix shebang pass-through and custom <c>--end</c> terminators.</summary>
         public static FixtureEntry ShebangAndCustomEnd { get; } = new(
             "MCK vNext Unix shebang pass-through and custom --end terminator",
@@ -1206,7 +1213,7 @@ public static class FixtureCatalog
             Provenance);
 
         /// <summary>All MCK vNext parser contract fixtures.</summary>
-        public static IReadOnlyList<FixtureEntry> All { get; } = [GroupedIrCases, BinaryAndExact, ShebangAndCustomEnd];
+        public static IReadOnlyList<FixtureEntry> All { get; } = [GroupedIrCases, BinaryAndExact, SampleBinary, ShebangAndCustomEnd];
     }
 
     /// <summary>Every file that the catalog owns and serves.</summary>

@@ -756,4 +756,24 @@ public static class MckObservationsMother
             ctx.process.spawn(ctx.target.path, new Array(1_000_000));
         }
         """;
+
+    /// <summary>Minimal valid ES-module driver exporting an empty <c>run()</c>.</summary>
+    public static string NoopDriver() => "export function run() {}\n";
+
+    /// <summary>Minimal JS helper module for kit driver directory overwrite-protection tests.</summary>
+    public static string HelperModule() => "export const helper = true;\n";
+
+    /// <summary>Inline driver that writes <c>ok\n</c> to <c>out.txt</c>.</summary>
+    public static string WriteOkOutputDriver() => """
+        export function run(ctx) {
+            ctx.actual.writeText("out.txt", "ok\n");
+        }
+        """;
+
+    /// <summary>Inline driver that emits an observation without writing any actual output file.</summary>
+    public static string NoopObserveDriver() => """
+        export function run(ctx) {
+            ctx.observe("noop", { ok: true });
+        }
+        """;
 }

@@ -129,7 +129,7 @@ tests/Fixtures/OkfDocuments/commonmark-0.31.2.json -text
 # Morphir file context data from finos/morphir, checked by SHA-256 (tests/Fixtures/MorphirContext/PROVENANCE.md).
 tests/Fixtures/MorphirContext/** -text
 # MCK vNext parser contract fixtures, checked by SHA-256 (tests/Fixtures/MckVNext/PROVENANCE.md).
-tests/Fixtures/MckVNext/*.mck -text
+tests/Fixtures/MckVNext/** -text
 
 # Fonts are binary
 *.ttf binary
