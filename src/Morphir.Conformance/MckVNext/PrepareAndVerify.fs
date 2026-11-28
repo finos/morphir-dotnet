@@ -728,7 +728,7 @@ module MckWorkspace =
                         Index = index
                     }
 
-    /// <summary>Resolves an observation output path strictly confined under <c>&lt;work&gt;/actual/</c>.</summary>
+    /// <summary>Resolves an observation output path strictly confined under <c>&lt;work&gt;/actual/</c>, walking all ancestors for symlink escapes.</summary>
     let private resolveConfinedActualPath (workDir: string) (relPath: string) : Result<string, string> =
         match MckParser.validateRelativePath relPath with
         | Error msg -> Error $"Path confinement error for '{relPath}': {msg}"
@@ -736,31 +736,18 @@ module MckWorkspace =
             if not (clean.StartsWith("actual/", StringComparison.Ordinal)) && clean <> "actual" then
                 Error $"Path confinement error: '{relPath}' must reside under 'actual/'."
             else
-                let actualRoot = Path.GetFullPath(Path.Combine(workDir, "actual"))
-                let fullTarget = Path.GetFullPath(Path.Combine(workDir, clean.Replace('/', Path.DirectorySeparatorChar)))
+                let fullWork = Path.GetFullPath workDir
+                let actualRoot = Path.GetFullPath(Path.Combine(fullWork, "actual"))
+                let fullTarget = Path.GetFullPath(Path.Combine(fullWork, clean.Replace('/', Path.DirectorySeparatorChar)))
 
                 if not (MckParser.isPathConfined actualRoot fullTarget) && fullTarget <> actualRoot then
                     Error $"Path confinement error: '{relPath}' escapes '{actualRoot}'."
                 else
-                    // Check symlink escape if exists
-                    if File.Exists fullTarget then
-                        let target = FileInfo(fullTarget).ResolveLinkTarget(returnFinalTarget = true)
-
-                        match target with
-                        | null -> Ok fullTarget
-                        | resolved when MckParser.isPathConfined actualRoot resolved.FullName -> Ok fullTarget
-                        | resolved ->
-                            Error $"Path confinement error: '{relPath}' resolves via symlink to '{resolved.FullName}' outside 'actual/'."
-                    elif Directory.Exists fullTarget then
-                        let target = DirectoryInfo(fullTarget).ResolveLinkTarget(returnFinalTarget = true)
-
-                        match target with
-                        | null -> Ok fullTarget
-                        | resolved when MckParser.isPathConfined actualRoot resolved.FullName || resolved.FullName = actualRoot -> Ok fullTarget
-                        | resolved ->
-                            Error $"Path confinement error: '{relPath}' resolves via symlink to '{resolved.FullName}' outside 'actual/'."
-                    else
-                        Ok fullTarget
+                    // Ensure actualRoot itself is not a symlink escaping workDir, and no ancestor/target under actualRoot escapes actualRoot.
+                    MckParser.checkNoSymlinkEscape fullWork actualRoot
+                    |> Result.bind (fun () -> MckParser.checkNoSymlinkEscape actualRoot fullTarget)
+                    |> Result.mapError (fun msg -> $"Path confinement error: {msg}")
+                    |> Result.map (fun () -> fullTarget)
 
     let private gradeCase
         (kit: LoadedMckKit)

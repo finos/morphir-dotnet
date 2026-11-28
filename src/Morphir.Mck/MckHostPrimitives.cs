@@ -61,6 +61,8 @@ public sealed class MckCaseHost : IDisposable
         Target = target;
         _workDir = Path.GetFullPath(workDir);
         _actualCaseRoot = Path.GetFullPath(Path.Combine(_workDir, "actual", mckCase.Id));
+        if (Directory.Exists(_actualCaseRoot))
+            Directory.Delete(_actualCaseRoot, recursive: true);
         _sandboxContainerRoot = Path.GetFullPath(Path.Combine(_workDir, ".sandbox", $"{mckCase.Id}-{Guid.NewGuid():N}"));
         _limits = limits;
         _ct = ct;
@@ -502,8 +504,8 @@ public sealed class ManagedProcess : IDisposable
 
     public void WriteLine(string line)
     {
-        _process.StandardInput.WriteLine(line);
-        _process.StandardInput.Flush();
+        var bytes = Encoding.UTF8.GetBytes(line + "\n");
+        WriteBytesWithDeadline(bytes, "process.writeLine");
     }
 
     public string? ReadLine(int? timeoutMs = null)
@@ -557,10 +559,24 @@ public sealed class ManagedProcess : IDisposable
         }
     }
 
-    public void WriteBytes(byte[] bytes)
+    public void WriteBytes(byte[] bytes) =>
+        WriteBytesWithDeadline(bytes, "process.writeBytes");
+
+    private void WriteBytesWithDeadline(byte[] bytes, string opName)
     {
-        _process.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
-        _process.StandardInput.BaseStream.Flush();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+        cts.CancelAfter(_timeoutMs);
+        try
+        {
+            var stdin = _process.StandardInput.BaseStream;
+            stdin.WriteAsync(bytes.AsMemory(), cts.Token).AsTask().GetAwaiter().GetResult();
+            stdin.FlushAsync(cts.Token).GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException) when (!_ct.IsCancellationRequested)
+        {
+            KillTree();
+            throw new MckDriverTimeoutException($"{opName} exceeded timeout of {_timeoutMs} ms.");
+        }
     }
 
     public byte[] ReadBytes(int maxBytes)

@@ -81,7 +81,52 @@ module MckParser =
 
         normalizedCandidate.StartsWith(normalizedRoot, cmp)
 
-    /// <summary>Resolves a relative reference path under <paramref name="kitRoot"/>, rejecting symlink escapes.</summary>
+    /// <summary>Checks that neither <paramref name="fullCandidate"/> nor any existing ancestor up to and including <paramref name="fullRoot"/> escapes via symlink.</summary>
+    let checkNoSymlinkEscape (fullRoot: string) (fullCandidate: string) : Result<unit, string> =
+        let normalizedRoot = Path.GetFullPath fullRoot
+        let cmp =
+            if OperatingSystem.IsWindows() then
+                StringComparison.OrdinalIgnoreCase
+            else
+                StringComparison.Ordinal
+
+        let isAtOrInsideRoot (path: string) =
+            let full = Path.GetFullPath path
+            String.Equals(full, normalizedRoot, cmp) || isPathConfined normalizedRoot full
+
+        let rec walk (current: string) =
+            if String.IsNullOrEmpty current || current.Length < normalizedRoot.Length then
+                Ok()
+            else
+                let linkCheck =
+                    if File.Exists current then
+                        match FileInfo(current).ResolveLinkTarget(returnFinalTarget = true) with
+                        | null -> Ok()
+                        | resolved when isAtOrInsideRoot resolved.FullName -> Ok()
+                        | resolved ->
+                            Error $"Path '{current}' resolves via symlink to '{resolved.FullName}' outside '{normalizedRoot}'."
+                    elif Directory.Exists current then
+                        match DirectoryInfo(current).ResolveLinkTarget(returnFinalTarget = true) with
+                        | null -> Ok()
+                        | resolved when isAtOrInsideRoot resolved.FullName -> Ok()
+                        | resolved ->
+                            Error $"Directory '{current}' resolves via symlink to '{resolved.FullName}' outside '{normalizedRoot}'."
+                    else
+                        Ok()
+
+                match linkCheck with
+                | Error msg -> Error msg
+                | Ok() ->
+                    if String.Equals(current, normalizedRoot, cmp) then
+                        Ok()
+                    else
+                        match Path.GetDirectoryName current with
+                        | null -> Ok()
+                        | parent -> walk parent
+
+        walk (Path.GetFullPath fullCandidate)
+
+    /// <summary>Resolves a relative reference path under <paramref name="kitRoot"/>, rejecting symlink escapes at any ancestor.</summary>
     let resolveConfinedFile (kitRoot: string) (relativePath: string) : Result<string, string> =
         match validateRelativePath relativePath with
         | Error msg -> Error msg
@@ -94,15 +139,7 @@ module MckParser =
             elif not (File.Exists combined) then
                 Error $"Referenced fixture file '{relativePath}' does not exist under kit root '{fullRoot}'."
             else
-                // Check symlink target confinement if symlink
-                let info = FileInfo combined
-                let target = info.ResolveLinkTarget(returnFinalTarget = true)
-
-                match target with
-                | null -> Ok combined
-                | resolved when isPathConfined fullRoot resolved.FullName -> Ok combined
-                | resolved ->
-                    Error $"Referenced fixture '{relativePath}' resolves via symlink to '{resolved.FullName}' outside kit root."
+                checkNoSymlinkEscape fullRoot combined |> Result.map (fun () -> combined)
 
     /// <summary>Decodes inline whitespace-separated hex byte pairs.</summary>
     let decodeHexBytes (text: string) : Result<byte array, string> =

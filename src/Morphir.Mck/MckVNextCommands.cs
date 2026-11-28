@@ -349,6 +349,13 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
         }
 
         Directory.CreateDirectory(workDir);
+        var actualRoot = Path.Combine(workDir, "actual");
+        if (Directory.Exists(actualRoot))
+            Directory.Delete(actualRoot, recursive: true);
+        var obsPath = Path.Combine(workDir, "observations.json");
+        if (File.Exists(obsPath))
+            File.Delete(obsPath);
+
         var limits = new MckDriverLimits();
         var records = new List<ObservationRecord>();
 

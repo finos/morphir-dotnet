@@ -339,6 +339,107 @@ public sealed class MckVNextCommandTests
     }
 
     [Test]
+    public async Task RunClearsStaleActualOutputsWhenReusingOutDirectory()
+    {
+        await using var sb = TestSandbox.Create("mck-vnext-stale-");
+        var kitDir = sb.PathOf("kit");
+        Directory.CreateDirectory(kitDir);
+        var mckPath = Path.Combine(kitDir, "stale.mck");
+        var workDir = sb.PathOf("work");
+        var reportPath = sb.PathOf("report.json");
+
+        // First run writes expected file and passes
+        File.WriteAllText(mckPath, """
+            #!case stale-1 Stale output isolation
+            #!meta
+            requires = ["runtime.cli.compile-json"]
+            #!in a.txt
+            ok
+            #!expect out.txt --compare exact
+            ok
+            #!script
+            export function run(ctx) {
+                ctx.actual.writeText("out.txt", "ok\n");
+            }
+            #!end
+            """);
+
+        var first = await RunAsync(
+            "run", "--kit", kitDir,
+            "--claim", "runtime.cli.compile-json",
+            "--target", Dotnet, "--target-arg", "exec", "--target-arg", MckDll,
+            "--out", workDir, "--report", reportPath);
+        first.ExitCode.Should().Be(0, first.Stderr + "\n" + first.Stdout);
+
+        // Second run reuses --out, but driver no longer writes out.txt -> MUST fail instead of grading stale file!
+        File.WriteAllText(mckPath, """
+            #!case stale-1 Stale output isolation
+            #!meta
+            requires = ["runtime.cli.compile-json"]
+            #!in a.txt
+            ok
+            #!expect out.txt --compare exact
+            ok
+            #!script
+            export function run(ctx) {
+                ctx.observe("noop", { ok: true });
+            }
+            #!end
+            """);
+
+        var second = await RunAsync(
+            "run", "--kit", kitDir,
+            "--claim", "runtime.cli.compile-json",
+            "--target", Dotnet, "--target-arg", "exec", "--target-arg", MckDll,
+            "--out", workDir, "--report", reportPath);
+        second.ExitCode.Should().Be(1, "stale outputs from previous run must be cleared");
+    }
+
+    [Test]
+    public async Task SubprocessStdinWriteEnforcesDeadline()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var sleepPath = File.Exists("/bin/sleep") ? "/bin/sleep" : "/usr/bin/sleep";
+        if (!File.Exists(sleepPath))
+            return;
+
+        await using var sb = TestSandbox.Create("mck-vnext-stdin-deadline-");
+        var kitPath = sb.PathOf("stdin.mck");
+        File.WriteAllText(kitPath, """
+            #!case stdin-timeout Stdin write deadline
+            #!meta
+            requires = ["runtime.cli.compile-json"]
+            #!in a.txt
+            a
+            #!expect a.txt
+            ok
+            """);
+
+        MckVNextApi.TryLoadAndCheckKit(kitPath, null, out var kit, out _).Should().BeTrue();
+        var target = TargetIdentity.Create(TargetKind.Executable, "sleep", sleepPath, ["30"]);
+        var limits = new MckDriverLimits(DefaultProcessTimeoutMs: 250, MaxProcessTimeoutMs: 500, ScriptTimeout: TimeSpan.FromSeconds(5));
+        using var host = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work"), limits, CancellationToken.None);
+
+        // Write more than the OS pipe buffer (~64 KiB on Linux) to a process that never reads stdin -> must hit timeout and kill process tree!
+        var script = """
+            export function run(ctx) {
+                const work = ctx.sandbox.create();
+                const proc = ctx.process.spawn(ctx.target.path, ctx.target.args, {
+                    cwd: work.root,
+                    timeoutMs: 250
+                });
+                const big = new Uint8Array(512 * 1024);
+                proc.writeBytes(big);
+            }
+            """;
+        var engine = new JintScriptEngine();
+        var record = engine.ExecuteCase(script, "stdin-timeout.js", host, CancellationToken.None);
+        record.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"expected timeout on blocked stdin write, got {record.Status}: {record.ErrorMessage}");
+    }
+
+    [Test]
     public async Task RunExecConvenienceWrapperChainsPrepareExecAndVerify()
     {
         await using var sb = TestSandbox.Create("mck-vnext-exec-");

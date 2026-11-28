@@ -8,7 +8,10 @@ open System.Text
 open System.Text.Json
 open Expecto
 open Morphir.Conformance.MckVNext
+open Morphir.Conformance.WasmHost
+open Morphir.Conformance.Tests.GuestKitFakeGuest
 open Morphir.TestSupport
+open Morphir.TestSupport.Fixtures
 
 let private withSandbox (f: TestSandbox -> unit) =
     use sandbox = TestSandbox.Create("mck-vnext-tests-")
@@ -104,9 +107,11 @@ END_LITERAL
 #!end
 """
 
+// PlatformSpecific: parser and check tests exercise real filesystem paths, CRLF materialization, and reference confinement.
 [<Tests>]
 let parserAndCheckTests =
-    testList
+    testLabel "PlatformSpecific"
+    <| testList
         "MckVNext.Parser"
         [
             testCase "parses grouped cases, defaults, non-executable markdown, and optional #!end" (fun () ->
@@ -358,7 +363,8 @@ let capabilityTests =
                         [ "ext.frontend.ir.feature.types.variables" ]
                         "vector 2 excludes")
 
-            testCase "enforces exact prerelease schema URL on claims files" (fun () ->
+            testLabel "PlatformSpecific"
+            <| testCase "enforces exact prerelease schema URL on claims files" (fun () ->
                 withSandbox (fun sb ->
                     let badJson = Path.Combine(sb.Root, "bad.json")
                     File.WriteAllText(badJson, """{"$schema":"https://morphir.finos.org/schemas/mck/0.1.0-preview.2/claims.schema.json","include":[],"exclude":[]}""")
@@ -372,9 +378,11 @@ let capabilityTests =
                     | Error msg -> failtest msg))
         ]
 
+// PlatformSpecific: workspace prepare, verify, symlink confinement, and atomic HTML render tests use the real filesystem.
 [<Tests>]
 let prepareVerifyAndRenderTests =
-    testList
+    testLabel "PlatformSpecific"
+    <| testList
         "MckVNext.PrepareVerifyRender"
         [
             testCase "prepare strips #!expect completely and refuses empty selection" (fun () ->
@@ -528,6 +536,22 @@ ef bb bf 7b 7d
                     MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsEscape)
                     Expect.isError (MckWorkspace.verify (kit, workDir, false, null)) "rejects path traversal"
 
+                    // 2b. Ancestor directory symlink escaping actual/ rejected before reading
+                    if not (OperatingSystem.IsWindows()) then
+                        let outsideDir = Path.Combine(sb.Root, "outside-secret")
+                        Directory.CreateDirectory outsideDir |> ignore
+                        File.WriteAllText(Path.Combine(outsideDir, "out.json"), """{"Variable":"x"}""")
+                        let linkDir = Path.Combine(workDir, "actual", "link")
+                        Directory.CreateSymbolicLink(linkDir, outsideDir) |> ignore
+
+                        let obsSymlink =
+                            { obsPass with
+                                Records = [ { obsPass.Records[0] with OutputPath = Some "actual/link/out.json" } ]
+                            }
+
+                        MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsSymlink)
+                        Expect.isError (MckWorkspace.verify (kit, workDir, false, null)) "rejects ancestor directory symlink escape"
+
                     // 3. Tampered kit digest rejected
                     let obsTampered = { obsPass with KitDigest = "sha256-" + String.replicate 64 "0" }
                     MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsTampered)
@@ -547,12 +571,26 @@ ef bb bf 7b 7d
                 Expect.isOk (MckComparators.compareIon (Encoding.UTF8.GetBytes "{a: 1, b: 2}") (Encoding.UTF8.GetBytes "{b: 2, a: 1}")) "Ion struct order ignored"
                 Expect.isError (MckComparators.compareIon (Encoding.UTF8.GetBytes "{a: 1}") (Encoding.UTF8.GetBytes "{a: 2}")) "Ion diff detected"
 
-                let irExp = """{"formatVersion":4,"value":{"Public":{"outputType":"morphir/SDK:basics#bool","inputTypes":[],"body":{"Literal":{"BoolLiteral":true}}}}}"""
-                let irAct = """{"formatVersion":4,"value":{"Public":{"ExpressionBody":{"outputType":{"Reference":{"fqname":"morphir/sdk:basics#bool","args":[]}},"inputTypes":{},"body":{"Literal":{"attributes":{"source":{"startLine":1}},"literal":{"BoolLiteral":true}}}}}}}"""
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes irExp) (Encoding.UTF8.GetBytes irAct)) "IR v4 semantic equivalence"
+                // Obtain canonical v4 Morphir IR from the shared FixtureCatalog and GuestKitFakeGuest mothers (rule R13).
+                let catalogV4Bytes = FixtureCatalog.ReadBytes FixtureCatalog.Models.V4DailyRate
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") catalogV4Bytes catalogV4Bytes) "FixtureCatalog V4DailyRate matches itself"
 
-                let irWrong = irAct.Replace("true", "false")
-                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes irExp) (Encoding.UTF8.GetBytes irWrong)) "IR v4 semantic diff detected")
+                let motherV4 = expectedIr "4.0.0"
+                let motherV4ExpandedRef =
+                    motherV4
+                    |> replaceAt
+                        [ "distribution"; "Library"; "def"; "modules"; "main"; "Public"; "values"; "ready"; "Public"; "ExpressionBody"; "outputType" ]
+                        (obj [ "Reference", obj [ "fqname", str "morphir/sdk:basics#bool"; "args", arr [] ] ])
+
+                let motherV4DifferentBool =
+                    motherV4
+                    |> replaceAt
+                        [ "distribution"; "Library"; "def"; "modules"; "main"; "Public"; "values"; "ready"; "Public"; "ExpressionBody"; "body" ]
+                        (obj [ "Literal", obj [ "BoolLiteral", JsonValue.Bool false ] ])
+
+                let toUtf8 (v: JsonValue) = Encoding.UTF8.GetBytes(Json.compact v)
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (toUtf8 motherV4) (toUtf8 motherV4ExpandedRef)) "IR v4 semantic equivalence"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (toUtf8 motherV4) (toUtf8 motherV4DifferentBool)) "IR v4 semantic diff detected")
 
             testCase "html renderer escapes script tags, stays offline, checks report digest, and refuses overwrites" (fun () ->
                 withSandbox (fun sb ->
