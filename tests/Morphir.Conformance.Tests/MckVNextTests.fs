@@ -731,7 +731,13 @@ ef bb bf 7b 7d
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"WholeNumberLiteral":42}}""") (Encoding.UTF8.GetBytes """{"Literal":42}""")) "WholeNumberLiteral matches compact Literal int"
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"FloatLiteral":1.5}}""") (Encoding.UTF8.GetBytes """{"Literal":1.5}""")) "FloatLiteral matches compact Literal float"
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"CharLiteral":"a"}}""") (Encoding.UTF8.GetBytes """{"Literal":"a"}""")) "CharLiteral must not equal StringLiteral"
-                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"WholeNumberLiteral":1}}""") (Encoding.UTF8.GetBytes """{"Literal":{"FloatLiteral":1.0}}""")) "WholeNumberLiteral must not equal FloatLiteral")
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"WholeNumberLiteral":1}}""") (Encoding.UTF8.GetBytes """{"Literal":{"FloatLiteral":1.0}}""")) "WholeNumberLiteral must not equal FloatLiteral"
+
+                // v4 Variable shorthands normalize ({"Variable":"x"} == "x"), while bare v4 numbers preserve int vs float literal type
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Variable":"x"}""") (Encoding.UTF8.GetBytes "\"x\"")) "tagged Variable matches bare variable string"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Reference":["morphir/SDK:list#list",{"Variable":"a"}]}""") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:list#list","args":["a"]}}""")) "nested Variable inside Reference matches bare string"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "1") (Encoding.UTF8.GetBytes "1.0")) "bare v4 int 1 must not equal bare v4 float 1.0"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "1.0") (Encoding.UTF8.GetBytes "1e0")) "bare v4 float 1.0 equals 1e0")
 
             testCase "html renderer escapes script tags, stays offline, checks report digest, and refuses overwrites" (fun () ->
                 withSandbox (fun sb ->

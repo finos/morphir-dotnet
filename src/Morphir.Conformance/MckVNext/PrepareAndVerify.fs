@@ -404,9 +404,34 @@ module MckComparators =
             Some normalized
         | _ -> None
 
+    let private tryNormalizeV4Variable (value: IrJson) : IrJson option =
+        match value with
+        | JObject [ "Variable", JString name ] -> Some(JString name)
+        | JObject [ "Variable", JObject fields ] ->
+            let onlyKnown = fields |> List.forall (fun (k, _) -> k = "name" || k = "attributes")
+
+            let nameOpt =
+                fields
+                |> List.tryPick (fun (k, v) ->
+                    match k, v with
+                    | "name", JString s -> Some s
+                    | _ -> None)
+
+            match onlyKnown, nameOpt with
+            | true, Some name -> Some(JString name)
+            | _ -> None
+        | _ -> None
+
     let rec private canonicalIr (isV3: bool) (value: IrJson) : IrJson =
-        match (if not isV3 then tryNormalizeV4Literal value else None) with
-        | Some lit -> lit
+        let v4Shorthand =
+            if isV3 then
+                None
+            else
+                tryNormalizeV4Literal value
+                |> Option.orElseWith (fun () -> tryNormalizeV4Variable value)
+
+        match v4Shorthand with
+        | Some normalized -> normalized
         | None ->
             match tryNormalizeV4Reference value with
             | Some(fq, []) when not isV3 -> JString(normalizeIrFqName fq)
@@ -478,7 +503,7 @@ module MckComparators =
                     | other -> canonicalIr isV3 other
                 | other -> other
 
-    let rec private firstIrDiff (path: string) (left: IrJson) (right: IrJson) : string option =
+    let rec private firstIrDiff (isV3: bool) (inTypedNumber: bool) (path: string) (left: IrJson) (right: IrJson) : string option =
         match left, right with
         | JObject lm, JObject rm ->
             let lNames = lm |> List.map fst
@@ -500,21 +525,27 @@ module MckComparators =
                 | None, Some e -> Some $"at {path}/{e}: unexpected member '{e}'"
                 | None, None ->
                     List.zip lm rm
-                    |> List.tryPick (fun ((name, lv), (_, rv)) -> firstIrDiff $"{path}/{name}" lv rv)
+                    |> List.tryPick (fun ((name, lv), (_, rv)) ->
+                        let childTypedNum =
+                            inTypedNumber || name = "FloatLiteral" || name = "WholeNumberLiteral"
+
+                        firstIrDiff isV3 childTypedNum $"{path}/{name}" lv rv)
         | JArray la, JArray ra ->
             if la.Length <> ra.Length then
                 Some $"at {path}: expected array of length {la.Length}, found {ra.Length}"
             else
                 List.zip la ra
                 |> List.indexed
-                |> List.tryPick (fun (i, (lv, rv)) -> firstIrDiff $"{path}[{i}]" lv rv)
+                |> List.tryPick (fun (i, (lv, rv)) -> firstIrDiff isV3 inTypedNumber $"{path}[{i}]" lv rv)
         | JString ls, JString rs ->
             if String.Equals(ls, rs, StringComparison.Ordinal) then
                 None
             else
                 Some $"at {path}: expected \"{ls}\", found \"{rs}\""
         | JNumber ln, JNumber rn ->
-            if String.Equals(canonicalJsonNumber ln, canonicalJsonNumber rn, StringComparison.Ordinal) then
+            let sameKind = isV3 || inTypedNumber || (isWholeNumberLexeme ln = isWholeNumberLexeme rn)
+
+            if sameKind && String.Equals(canonicalJsonNumber ln, canonicalJsonNumber rn, StringComparison.Ordinal) then
                 None
             else
                 Some $"at {path}: expected {ln}, found {rn}"
@@ -547,7 +578,7 @@ module MckComparators =
                 let cExp = canonicalIr isV3 (ofJsonElement expDoc.RootElement)
                 let cAct = canonicalIr isV3 (ofJsonElement actDoc.RootElement)
 
-                match firstIrDiff "$" cExp cAct with
+                match firstIrDiff isV3 false "$" cExp cAct with
                 | None -> Ok()
                 | Some reason ->
                     let diff = lineDiff (toJsonText true cExp) (toJsonText true cAct)
