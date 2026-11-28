@@ -650,7 +650,7 @@ ef bb bf 7b 7d
                     motherV4
                     |> replaceAt
                         [ "distribution"; "Library"; "def"; "modules"; "main"; "Public"; "values"; "ready"; "Public"; "ExpressionBody"; "outputType" ]
-                        (obj [ "Reference", obj [ "fqname", str "morphir/sdk:basics#bool"; "args", arr [] ] ])
+                        (obj [ "Reference", obj [ "fqname", str "morphir/SDK:basics#bool"; "args", arr [] ] ])
 
                 let motherV4DifferentBool =
                     motherV4
@@ -702,9 +702,9 @@ ef bb bf 7b 7d
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"a":1}""") (Encoding.UTF8.GetBytes """{"a":1,"a":1}""")) "duplicate IR object member fails cleanly"
 
                 // Standalone non-object IR v4 node (e.g. FQName string) compares cleanly without throwing, including compact tagged and applied References
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "\"morphir/SDK:basics#bool\"") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/sdk:basics#bool","args":[]}}""")) "standalone string IR node compares cleanly"
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "\"morphir/SDK:basics#bool\"") (Encoding.UTF8.GetBytes """{"Reference":"morphir/sdk:basics#bool"}""")) "compact tagged Reference matches bare FQName"
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Reference":["morphir/SDK:list#list","a"]}""") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/sdk:list#list","args":["a"]}}""")) "applied Reference shorthand matches expanded object form"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "\"morphir/SDK:basics#bool\"") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:basics#bool","args":[]}}""")) "standalone string IR node compares cleanly"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "\"morphir/SDK:basics#bool\"") (Encoding.UTF8.GetBytes """{"Reference":"morphir/SDK:basics#bool"}""")) "compact tagged Reference matches bare FQName"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Reference":["morphir/SDK:list#list","a"]}""") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:list#list","args":["a"]}}""")) "applied Reference shorthand matches expanded object form"
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Reference":["morphir/SDK:dict#dict","k","v"]}""") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:dict#dict","args":["v","k"]}}""")) "applied Reference preserves type argument order"
 
                 // IR numeric values compare independently of JSON spelling (e.g. v3 FloatLiteral 1.0 vs 1 vs 1e0)
@@ -737,7 +737,15 @@ ef bb bf 7b 7d
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Variable":"x"}""") (Encoding.UTF8.GetBytes "\"x\"")) "tagged Variable matches bare variable string"
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Reference":["morphir/SDK:list#list",{"Variable":"a"}]}""") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:list#list","args":["a"]}}""")) "nested Variable inside Reference matches bare string"
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "1") (Encoding.UTF8.GetBytes "1.0")) "bare v4 int 1 must not equal bare v4 float 1.0"
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "1.0") (Encoding.UTF8.GetBytes "1e0")) "bare v4 float 1.0 equals 1e0")
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "1.0") (Encoding.UTF8.GetBytes "1e0")) "bare v4 float 1.0 equals 1e0"
+
+                // v4 Reference attributes (constraints/extensions) are preserved, and bare vs tagged List values match
+                let refMin1 = Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:basics#int","attributes":{"constraints":{"minimum":1}}}}"""
+                let refMin2 = Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:basics#int","attributes":{"constraints":{"minimum":2}}}}"""
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") refMin1 refMin1) "attributed Reference matches itself"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") refMin1 refMin2) "attributed References with distinct constraints must differ"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "[true]") (Encoding.UTF8.GetBytes """{"List":[true]}""")) "bare v4 list matches tagged List value"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "[true,false]") (Encoding.UTF8.GetBytes """{"List":[false,true]}""")) "v4 list preserves element order")
 
             testCase "html renderer escapes script tags, stays offline, checks report digest, and refuses overwrites" (fun () ->
                 withSandbox (fun sb ->

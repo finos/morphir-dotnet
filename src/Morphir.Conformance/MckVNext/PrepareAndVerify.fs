@@ -10,6 +10,7 @@ open System.Numerics
 open System.Text
 open System.Text.Json
 open Morphir.Ion
+open Morphir.Json.V4
 
 /// <summary>Built-in comparators (<c>exact</c>, <c>json</c>, <c>ir-semantic</c>, <c>ion</c>, <c>diagnostic</c>).</summary>
 [<RequireQualifiedAccess>]
@@ -291,11 +292,20 @@ module MckComparators =
         writer.Flush()
         Encoding.UTF8.GetString(ms.ToArray())
 
+    let private hasNonEmptyAttributes (fields: (string * IrJson) list) : bool =
+        fields
+        |> List.exists (fun (k, v) ->
+            k = "attributes"
+            && match v with
+               | JObject []
+               | JNull -> false
+               | _ -> true)
+
     let private tryNormalizeV4Reference (value: IrJson) : (string * IrJson list) option =
         match value with
         | JObject [ "Reference", JString fq ] -> Some(fq, [])
         | JObject [ "Reference", JArray(JString fq :: (_ :: _ as args)) ] -> Some(fq, args)
-        | JObject [ "Reference", JObject fields ] ->
+        | JObject [ "Reference", JObject fields ] when not (hasNonEmptyAttributes fields) ->
             let fq =
                 fields
                 |> List.tryPick (fun (k, v) ->
@@ -324,7 +334,7 @@ module MckComparators =
             | true, Some name, Some args -> Some(name, args)
             | _ -> None
         | JArray [ JString "Reference"; JString fq; JArray [] ] -> Some(fq, [])
-        | JArray [ JString "Reference"; _; JString fq; JArray [] ] -> Some(fq, [])
+        | JArray [ JString "Reference"; JObject []; JString fq; JArray [] ] -> Some(fq, [])
         | _ -> None
 
     let private normalizeIrFqName (raw: string) : string =
@@ -366,48 +376,52 @@ module MckComparators =
     let private tryNormalizeV4Literal (value: IrJson) : IrJson option =
         match value with
         | JObject [ "Literal", payload ] ->
-            let unwrapped =
+            let canNormalize, unwrapped =
                 match payload with
+                | JObject fields when hasNonEmptyAttributes fields -> false, payload
                 | JObject fields ->
                     let withoutAttrs = fields |> List.filter (fun (k, _) -> k <> "attributes")
 
                     match withoutAttrs with
-                    | [ "literal", lit ] -> lit
-                    | _ -> JObject withoutAttrs
-                | other -> other
+                    | [ "literal", lit ] -> true, lit
+                    | _ -> true, JObject withoutAttrs
+                | other -> true, other
 
-            let normalized =
-                match unwrapped with
-                | JBool b -> JBool b
-                | JString s -> JObject [ "Literal", JObject [ "StringLiteral", JString s ] ]
-                | JNumber raw ->
-                    let tag = if isWholeNumberLexeme raw then "WholeNumberLiteral" else "FloatLiteral"
-                    JObject [ "Literal", JObject [ tag, JNumber raw ] ]
-                | JObject [ "BoolLiteral", v ] ->
-                    match unwrapScalarPayload v with
+            if not canNormalize then
+                None
+            else
+                let normalized =
+                    match unwrapped with
                     | JBool b -> JBool b
-                    | other -> JObject [ "Literal", JObject [ "BoolLiteral", other ] ]
-                | JObject [ "StringLiteral", v ] ->
-                    JObject [ "Literal", JObject [ "StringLiteral", unwrapScalarPayload v ] ]
-                | JObject [ "CharLiteral", v ] ->
-                    JObject [ "Literal", JObject [ "CharLiteral", unwrapScalarPayload v ] ]
-                | JObject [ ("WholeNumberLiteral" | "IntegerLiteral"), v ] ->
-                    JObject [ "Literal", JObject [ "WholeNumberLiteral", unwrapScalarPayload v ] ]
-                | JObject [ "FloatLiteral", v ] ->
-                    JObject [ "Literal", JObject [ "FloatLiteral", unwrapScalarPayload v ] ]
-                | JObject [ "DecimalLiteral", v ] ->
-                    JObject [ "Literal", JObject [ "DecimalLiteral", unwrapScalarPayload v ] ]
-                | JObject [ "DocumentLiteral", docPayload ] ->
-                    JObject [ "Literal", JObject [ "DocumentLiteral", canonicalJsonOnly docPayload ] ]
-                | other -> JObject [ "Literal", canonicalJsonOnly other ]
+                    | JString s -> JObject [ "Literal", JObject [ "StringLiteral", JString s ] ]
+                    | JNumber raw ->
+                        let tag = if isWholeNumberLexeme raw then "WholeNumberLiteral" else "FloatLiteral"
+                        JObject [ "Literal", JObject [ tag, JNumber raw ] ]
+                    | JObject [ "BoolLiteral", v ] ->
+                        match unwrapScalarPayload v with
+                        | JBool b -> JBool b
+                        | other -> JObject [ "Literal", JObject [ "BoolLiteral", other ] ]
+                    | JObject [ "StringLiteral", v ] ->
+                        JObject [ "Literal", JObject [ "StringLiteral", unwrapScalarPayload v ] ]
+                    | JObject [ "CharLiteral", v ] ->
+                        JObject [ "Literal", JObject [ "CharLiteral", unwrapScalarPayload v ] ]
+                    | JObject [ ("WholeNumberLiteral" | "IntegerLiteral"), v ] ->
+                        JObject [ "Literal", JObject [ "WholeNumberLiteral", unwrapScalarPayload v ] ]
+                    | JObject [ "FloatLiteral", v ] ->
+                        JObject [ "Literal", JObject [ "FloatLiteral", unwrapScalarPayload v ] ]
+                    | JObject [ "DecimalLiteral", v ] ->
+                        JObject [ "Literal", JObject [ "DecimalLiteral", unwrapScalarPayload v ] ]
+                    | JObject [ "DocumentLiteral", docPayload ] ->
+                        JObject [ "Literal", JObject [ "DocumentLiteral", canonicalJsonOnly docPayload ] ]
+                    | other -> JObject [ "Literal", canonicalJsonOnly other ]
 
-            Some normalized
+                Some normalized
         | _ -> None
 
     let private tryNormalizeV4Variable (value: IrJson) : IrJson option =
         match value with
         | JObject [ "Variable", JString name ] -> Some(JString name)
-        | JObject [ "Variable", JObject fields ] ->
+        | JObject [ "Variable", JObject fields ] when not (hasNonEmptyAttributes fields) ->
             let onlyKnown = fields |> List.forall (fun (k, _) -> k = "name" || k = "attributes")
 
             let nameOpt =
@@ -422,6 +436,26 @@ module MckComparators =
             | _ -> None
         | _ -> None
 
+    let private tryNormalizeV4List (canonicalize: IrJson -> IrJson) (value: IrJson) : IrJson option =
+        match value with
+        | JObject [ "List", JArray items ] -> Some(JArray(items |> List.map canonicalize))
+        | JObject [ "List", JObject fields ] when not (hasNonEmptyAttributes fields) ->
+            let onlyKnown =
+                fields
+                |> List.forall (fun (k, _) -> k = "items" || k = "elements" || k = "attributes")
+
+            let itemsOpt =
+                fields
+                |> List.tryPick (fun (k, v) ->
+                    match k, v with
+                    | ("items" | "elements"), JArray items -> Some items
+                    | _ -> None)
+
+            match onlyKnown, itemsOpt with
+            | true, Some items -> Some(JArray(items |> List.map canonicalize))
+            | _ -> None
+        | _ -> None
+
     let rec private canonicalIr (isV3: bool) (value: IrJson) : IrJson =
         let v4Shorthand =
             if isV3 then
@@ -429,6 +463,7 @@ module MckComparators =
             else
                 tryNormalizeV4Literal value
                 |> Option.orElseWith (fun () -> tryNormalizeV4Variable value)
+                |> Option.orElseWith (fun () -> tryNormalizeV4List (canonicalIr false) value)
 
         match v4Shorthand with
         | Some normalized -> normalized
@@ -552,6 +587,38 @@ module MckComparators =
         | _ when left = right -> None
         | _ -> Some $"at {path}: expected {toJsonText false left}, found {toJsonText false right}"
 
+    let private tryCompareV4Typed (expRoot: JsonElement) (actRoot: JsonElement) : Result<unit, string> option =
+        let formatCanonical (write: 'a -> Result<byte array, V4WriteError>) (fallback: JsonElement) (v: 'a) =
+            match write v with
+            | Ok bytes -> Encoding.UTF8.GetString bytes
+            | Error _ -> canonicalJsonString fallback true
+
+        let comparePair write exp act =
+            if exp = act then
+                Ok()
+            else
+                let expText = formatCanonical write expRoot exp
+                let actText = formatCanonical write actRoot act
+                Error(boundDiff (lineDiff expText actText))
+
+        match V4Json.readDistribution expRoot with
+        | Ok expDist ->
+            match V4Json.readDistribution actRoot with
+            | Ok actDist ->
+                Some(comparePair (fun (d: V4Document) -> V4JsonWriter.writeDistribution true d.Distribution) expDist actDist)
+            | Error err ->
+                Some(Error $"Actual IR v4 distribution is invalid ({err.Rule} at {err.Location}): {err.Message}")
+        | Error _ ->
+            match V4Json.readType expRoot, V4Json.readType actRoot with
+            | Ok expT, Ok actT -> Some(comparePair (V4JsonWriter.writeType true) expT actT)
+            | _ ->
+                match V4Json.readValue expRoot, V4Json.readValue actRoot with
+                | Ok expV, Ok actV -> Some(comparePair (V4JsonWriter.writeValue true) expV actV)
+                | _ ->
+                    match V4Json.readPattern expRoot, V4Json.readPattern actRoot with
+                    | Ok expP, Ok actP -> Some(comparePair (V4JsonWriter.writePattern true) expP actP)
+                    | _ -> None
+
     /// <summary>Semantic IR comparator supporting Morphir IR v3 and v4 equivalence rules.</summary>
     let compareIrSemantic (irVersion: string option) (expected: byte array) (actual: byte array) : Result<unit, string> =
         try
@@ -575,14 +642,17 @@ module MckComparators =
                         else
                             false
 
-                let cExp = canonicalIr isV3 (ofJsonElement expDoc.RootElement)
-                let cAct = canonicalIr isV3 (ofJsonElement actDoc.RootElement)
+                match (if not isV3 then tryCompareV4Typed expDoc.RootElement actDoc.RootElement else None) with
+                | Some typedResult -> typedResult
+                | None ->
+                    let cExp = canonicalIr isV3 (ofJsonElement expDoc.RootElement)
+                    let cAct = canonicalIr isV3 (ofJsonElement actDoc.RootElement)
 
-                match firstIrDiff isV3 false "$" cExp cAct with
-                | None -> Ok()
-                | Some reason ->
-                    let diff = lineDiff (toJsonText true cExp) (toJsonText true cAct)
-                    Error(boundDiff $"{reason}\n{diff}")
+                    match firstIrDiff isV3 false "$" cExp cAct with
+                    | None -> Ok()
+                    | Some reason ->
+                        let diff = lineDiff (toJsonText true cExp) (toJsonText true cAct)
+                        Error(boundDiff $"{reason}\n{diff}")
             with :? JsonException as ex ->
                 Error $"Actual IR output is not valid JSON: {ex.Message}"
         with :? JsonException as ex ->
