@@ -577,6 +577,15 @@ public sealed class MckVNextCommandTests
             hostObs.ObservationBytes.Should().BeLessThanOrEqualTo(smallObsLimits.MaxObservationBytes);
         }
 
+        // JSON-escaped observation names (e.g. '<' -> '\u003C') must be budgeted by encoded JSON byte size, not raw UTF-8 length
+        var escapedObsLimits = new MckDriverLimits(MaxObservationBytes: 256 * 1024);
+        using (var hostEscaped = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-escaped"), escapedObsLimits, CancellationToken.None))
+        {
+            var rec = engine.ExecuteCase(MckObservationsMother.EscapedLargeNameObserveDriver(), "escaped-obs.js", hostEscaped, CancellationToken.None);
+            rec.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"escaped observation name exceeding JSON byte budget must be refused, got {rec.Status}: {rec.ErrorMessage}");
+            rec.ErrorMessage!.Value.Should().Contain("Cumulative observation storage");
+        }
+
         // Oversized sparse files in a sandbox must be refused before allocation in both ReadBytes and TreeDigest
         var sparseSandbox = new ConfinedSandbox(sb.PathOf("bounded-sb"), maxFileReadBytes: 1024, maxTreeDigestBytes: 2048);
         Directory.CreateDirectory(sparseSandbox.Root);
@@ -635,20 +644,26 @@ public sealed class MckVNextCommandTests
         File.Exists(reportPath).Should().BeFalse("no qualified report should be written when the kit changes mid-run");
     }
 
+    private static class MckObservationRecordMother
+    {
+        public static ObservationRecord OkOutput(string caseId, string outputPath) =>
+            ObservationRecord.Create(
+                caseId,
+                ObservationStatus.Ok,
+                outputPath: outputPath,
+                outputDir: null,
+                diagnostics: [],
+                events: [],
+                errorMessage: null);
+    }
+
     private sealed class FixtureTamperingEngine(string fixturePath, string replacementText) : IMckScriptEngine
     {
         public ObservationRecord ExecuteCase(string scriptSource, string scriptName, MckCaseHost host, CancellationToken ct)
         {
             File.WriteAllText(fixturePath, replacementText);
             host.WriteActualText("out.txt", replacementText);
-            return ObservationRecord.Create(
-                host.Case.Id.Value,
-                ObservationStatus.Ok,
-                outputPath: $"actual/{host.Case.Id.Value}/out.txt",
-                outputDir: null,
-                diagnostics: [],
-                events: [],
-                errorMessage: null);
+            return MckObservationRecordMother.OkOutput(host.Case.Id.Value, $"actual/{host.Case.Id.Value}/out.txt");
         }
     }
 

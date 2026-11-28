@@ -274,10 +274,8 @@ public sealed class MckCaseHost : IDisposable
         if (_events.Count >= _limits.MaxObservedEvents)
             throw new MckDriverTimeoutException($"Observation event count exceeded the limit of {_limits.MaxObservedEvents}.");
 
-        var entryBytes = (long)Encoding.UTF8.GetByteCount(name) + Encoding.UTF8.GetByteCount(payloadJson) + 32L;
-        if (_observationBytes + entryBytes > _limits.MaxObservationBytes)
-            throw new MckDriverTimeoutException($"Cumulative observation storage exceeded the limit of {_limits.MaxObservationBytes} bytes.");
-
+        var remaining = _limits.MaxObservationBytes - _observationBytes;
+        var entryBytes = MeasureEncodedEventBytes(name, payloadJson, remaining, _limits.MaxObservationBytes);
         _observationBytes += entryBytes;
         _events.Add(ObservedEvent.Create(name, payloadJson));
     }
@@ -287,16 +285,85 @@ public sealed class MckCaseHost : IDisposable
         if (_diagnostics.Count >= _limits.MaxObservedDiagnostics)
             throw new MckDriverTimeoutException($"Diagnostic count exceeded the limit of {_limits.MaxObservedDiagnostics}.");
 
-        var entryBytes = (long)Encoding.UTF8.GetByteCount(code)
-            + Encoding.UTF8.GetByteCount(message)
-            + (stage is null ? 0 : Encoding.UTF8.GetByteCount(stage))
-            + (cursor is null ? 0 : Encoding.UTF8.GetByteCount(cursor))
-            + 64L;
-        if (_observationBytes + entryBytes > _limits.MaxObservationBytes)
-            throw new MckDriverTimeoutException($"Cumulative observation storage exceeded the limit of {_limits.MaxObservationBytes} bytes.");
-
+        var remaining = _limits.MaxObservationBytes - _observationBytes;
+        var entryBytes = MeasureEncodedDiagnosticBytes(code, message, stage, cursor, remaining, _limits.MaxObservationBytes);
         _observationBytes += entryBytes;
         _diagnostics.Add(ObservedDiagnostic.Create(code, message, stage, cursor));
+    }
+
+    private static long MeasureEncodedEventBytes(string name, string payloadJson, long remainingBytes, int limitBytes)
+    {
+        if (remainingBytes <= 0)
+            throw new MckDriverTimeoutException($"Cumulative observation storage exceeded the limit of {limitBytes} bytes.");
+
+        // Reserve 64 bytes for outer indentation and array separator overhead in observations.json.
+        const long envelopeSlack = 64L;
+        if (remainingBytes <= envelopeSlack)
+            throw new MckDriverTimeoutException($"Cumulative observation storage exceeded the limit of {limitBytes} bytes.");
+
+        using var counter = new BoundedByteCounterStream(remainingBytes - envelopeSlack, limitBytes);
+        using (var writer = new Utf8JsonWriter(counter, new JsonWriterOptions { Indented = true }))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("name", name);
+            writer.WritePropertyName("payload");
+            writer.WriteRawValue(payloadJson, skipInputValidation: true);
+            writer.WriteEndObject();
+        }
+
+        return counter.BytesWritten + envelopeSlack;
+    }
+
+    private static long MeasureEncodedDiagnosticBytes(
+        string code,
+        string message,
+        string? stage,
+        string? cursor,
+        long remainingBytes,
+        int limitBytes)
+    {
+        if (remainingBytes <= 0)
+            throw new MckDriverTimeoutException($"Cumulative observation storage exceeded the limit of {limitBytes} bytes.");
+
+        const long envelopeSlack = 64L;
+        if (remainingBytes <= envelopeSlack)
+            throw new MckDriverTimeoutException($"Cumulative observation storage exceeded the limit of {limitBytes} bytes.");
+
+        using var counter = new BoundedByteCounterStream(remainingBytes - envelopeSlack, limitBytes);
+        using (var writer = new Utf8JsonWriter(counter, new JsonWriterOptions { Indented = true }))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("code", code);
+            if (stage is not null) writer.WriteString("stage", stage);
+            if (cursor is not null) writer.WriteString("cursor", cursor);
+            writer.WriteString("message", message);
+            writer.WriteEndObject();
+        }
+
+        return counter.BytesWritten + envelopeSlack;
+    }
+
+    private sealed class BoundedByteCounterStream(long remainingBytes, int limitBytes) : Stream
+    {
+        public long BytesWritten { get; private set; }
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => BytesWritten;
+        public override long Position { get => BytesWritten; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => Advance(count);
+        public override void Write(ReadOnlySpan<byte> buffer) => Advance(buffer.Length);
+
+        private void Advance(int count)
+        {
+            BytesWritten += count;
+            if (BytesWritten > remainingBytes)
+                throw new MckDriverTimeoutException($"Cumulative observation storage exceeded the limit of {limitBytes} bytes.");
+        }
     }
 
     public void WriteActualBytes(string relPath, byte[] bytes)

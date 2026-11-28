@@ -797,6 +797,13 @@ public static class MckObservationsMother
         }
         """;
 
+    /// <summary>Hostile driver that observes a name full of JSON-escaped characters (<c>&lt;</c>) whose encoded size exceeds the budget.</summary>
+    public static string EscapedLargeNameObserveDriver() => """
+        export function run(ctx) {
+            ctx.observe("<".repeat(60000), null);
+        }
+        """;
+
     /// <summary>Sentinel JSON document placed outside a sandbox to verify symlink materialization refusal.</summary>
     public static string SymlinkSentinelConfig() =>
         new JsonObject { ["preserved"] = true }.ToJsonString();
