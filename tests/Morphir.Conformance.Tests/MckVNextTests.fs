@@ -95,50 +95,17 @@ let parserAndCheckTests =
                             (errs |> List.exists (fun e -> e.Code = expectedCode && e.Line > 0))
                             $"Expected error code '{expectedCode}' with line > 0 in {errs}"
 
-                expectParseError
-                    "err-01.mck"
-                    "mck.unknown_directive"
-                    "#!case bad-1\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.json\n{}\n#!exepct a.json\n{}\n"
-
-                expectParseError
-                    "err-02.mck"
-                    "mck.ref_with_inline_body"
-                    "#!case bad-2\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in x.bin --ref assets/a.bin\nunexpected\n#!end\n"
-
-                expectParseError
-                    "err-03.mck"
-                    "mck.path_confinement"
-                    "#!case bad-3\n#!meta\nrequires = [\"runtime.wasm.extism-kernel-v1\"]\n#!in g.wasm --ref ../outside.wasm\n"
-
-                expectParseError
-                    "err-05.mck"
-                    "mck.stray_text"
-                    "#!case bad-5\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.json\n{}\n#!end\n\nstray text\n"
-
-                expectParseError
-                    "err-06.mck"
-                    "mck.invalid_hex"
-                    "#!case bad-6\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.bin --encoding hex\nef zz 0\n#!end\n"
-
-                expectParseError
-                    "err-07.mck"
-                    "mck.unclosed_block"
-                    "#!case bad-7\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.txt --end NEVER_CLOSED\n#!in inside\n"
-
-                expectParseError
-                    "err-08.mck"
-                    "mck.duplicate_path"
-                    "#!case bad-8\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in config.json\n{}\n#!in Config.json\n{}\n"
-
-                expectParseError
-                    "err-09.mck"
-                    "mck.duplicate_path"
-                    "#!case bad-9\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.json\n{}\n#!expect out.json\n{}\n#!expect Out.json\n{}\n"
+                expectParseError "err-01.mck" "mck.unknown_directive" (MckKitMother.UnknownDirectiveCase())
+                expectParseError "err-02.mck" "mck.ref_with_inline_body" (MckKitMother.RefWithInlineBodyCase())
+                expectParseError "err-03.mck" "mck.path_confinement" (MckKitMother.EscapingRefPathCase())
+                expectParseError "err-05.mck" "mck.stray_text" (MckKitMother.StrayTextAfterEndCase())
+                expectParseError "err-06.mck" "mck.invalid_hex" (MckKitMother.InvalidHexPayloadCase())
+                expectParseError "err-07.mck" "mck.unclosed_block" (MckKitMother.UnclosedCustomEndCase())
+                expectParseError "err-08.mck" "mck.duplicate_path" (MckKitMother.DuplicateInputPathCollisionCase())
+                expectParseError "err-09.mck" "mck.duplicate_path" (MckKitMother.DuplicateExpectPathCollisionCase())
 
                 // UTF-8 BOM rejection
-                let withBom = Array.append [| 0xEFuy; 0xBBuy; 0xBFuy |] (Encoding.UTF8.GetBytes "#!case bom-1\n")
-
-                match MckParser.parseBytes "bom.mck" withBom with
+                match MckParser.parseBytes "bom.mck" (MckKitMother.Utf8BomPrefixedBytes()) with
                 | Error errs -> Expect.isTrue (errs |> List.exists (fun e -> e.Code = "mck.utf8_bom")) "rejects BOM"
                 | Ok _ -> failtest "Expected BOM rejection"
 
@@ -146,12 +113,12 @@ let parserAndCheckTests =
                 withSandbox (fun sb ->
                     File.WriteAllText(
                         Path.Combine(sb.Root, "a.mck"),
-                        "#!case dup-0001 First\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.json\n{}\n"
+                        MckKitMother.MinimalJsonCase("dup-0001", "First", "ir.codec.v4.json.single.value", "a.json")
                     )
 
                     File.WriteAllText(
                         Path.Combine(sb.Root, "b.mck"),
-                        "#!case dup-0001 Second\n#!meta\nrequires = [\"ir.codec.v4.nonexistent\"]\n#!in b.json\n{}\n"
+                        MckKitMother.MinimalJsonCase("dup-0001", "Second", "ir.codec.v4.nonexistent", "b.json")
                     )
 
                     match MckParser.loadAndCheckKit (sb.Root, null) with
@@ -162,10 +129,7 @@ let parserAndCheckTests =
 
                 // Drive-qualified / Windows-unsafe case IDs rejected by offline checker
                 withSandbox (fun sb ->
-                    File.WriteAllText(
-                        Path.Combine(sb.Root, "drive.mck"),
-                        "#!case C: Drive root\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.json\n{}\n\n#!case C:foo Drive relative\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in b.json\n{}\n"
-                    )
+                    File.WriteAllText(Path.Combine(sb.Root, "drive.mck"), MckKitMother.DriveQualifiedCaseIdsKit())
 
                     match MckParser.loadAndCheckKit (sb.Root, null) with
                     | Ok _ -> failtest "Expected drive-qualified case IDs to be rejected"
@@ -177,10 +141,7 @@ let parserAndCheckTests =
 
                 // Case-only-differing case IDs rejected to prevent filesystem collisions on Windows/macOS
                 withSandbox (fun sb ->
-                    File.WriteAllText(
-                        Path.Combine(sb.Root, "case-collision.mck"),
-                        "#!case example First\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.json\n{}\n\n#!case Example Second\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in b.json\n{}\n"
-                    )
+                    File.WriteAllText(Path.Combine(sb.Root, "case-collision.mck"), MckKitMother.CaseCollidingIdsKit())
 
                     match MckParser.loadAndCheckKit (sb.Root, null) with
                     | Ok _ -> failtest "Expected case-colliding case IDs to be rejected"
@@ -600,6 +561,28 @@ let prepareVerifyAndRenderTests =
                 // IR numeric values compare independently of JSON spelling (e.g. v3 FloatLiteral 1.0 vs 1 vs 1e0)
                 Expect.isOk (MckComparators.compareIrSemantic (Some "3") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.0]""") (Encoding.UTF8.GetBytes """["FloatLiteral", 1]""")) "IR v3 FloatLiteral 1.0 equals 1"
                 Expect.isError (MckComparators.compareIrSemantic (Some "3") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.0]""") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.5]""")) "IR v3 FloatLiteral 1.0 differs from 1.5"
+
+                // Derive two-dependency v3 Libraries from FixtureCatalog.Models.V3DailyRate by inserting two dependencies in opposite order
+                let v3CatalogNode = System.Text.Json.Nodes.JsonNode.Parse(FixtureCatalog.ReadBytes FixtureCatalog.Models.V3DailyRate)
+                let v3Dist1 = v3CatalogNode.DeepClone()
+                let v3Dist2 = v3CatalogNode.DeepClone()
+                let depA () = System.Text.Json.Nodes.JsonNode.Parse """[[["dep"],["alpha"]],{"modules":[]}]"""
+                let depB () = System.Text.Json.Nodes.JsonNode.Parse """[[["dep"],["beta"]],{"modules":[]}]"""
+                let distArr1 = v3Dist1["distribution"].AsArray()
+                let deps1 = distArr1[2].AsArray()
+                deps1.Add(depA ())
+                deps1.Add(depB ())
+                let distArr2 = v3Dist2["distribution"].AsArray()
+                let deps2 = distArr2[2].AsArray()
+                deps2.Add(depB ())
+                deps2.Add(depA ())
+
+                Expect.isOk
+                    (MckComparators.compareIrSemantic
+                        (Some "3")
+                        (Encoding.UTF8.GetBytes(v3Dist1.ToJsonString()))
+                        (Encoding.UTF8.GetBytes(v3Dist2.ToJsonString())))
+                    "IR v3 Library dependencies compare independently of wire order"
 
                 // v4 inputTypes must preserve parameter order (x, y != y, x), while empty [] equals empty {}
                 let paramsXY = Encoding.UTF8.GetBytes """{"inputTypes":{"x":"morphir/SDK:basics#int","y":"morphir/SDK:basics#bool"}}"""

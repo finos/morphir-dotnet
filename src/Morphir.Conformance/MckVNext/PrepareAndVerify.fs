@@ -10,6 +10,7 @@ open System.Numerics
 open System.Text
 open System.Text.Json
 open Morphir.Ion
+open Morphir.Json.Classic
 open Morphir.Json.V4
 
 /// <summary>Built-in comparators (<c>exact</c>, <c>json</c>, <c>ir-semantic</c>, <c>ion</c>, <c>diagnostic</c>).</summary>
@@ -511,6 +512,26 @@ module MckComparators =
                                     | false, "DocumentLiteral", _ ->
                                         // Stop IR-specific rewrites at DocumentLiteral data boundaries.
                                         canonicalJsonOnly v
+                                    | true, "distribution", JArray [ JString tag; pkgName; JArray deps; pkgBody ] when
+                                        (String.Equals(tag, "Library", StringComparison.OrdinalIgnoreCase)
+                                         || String.Equals(tag, "Specs", StringComparison.OrdinalIgnoreCase))
+                                        && deps
+                                           |> List.forall (function
+                                               | JArray [ _; _ ] -> true
+                                               | _ -> false)
+                                        ->
+                                        let sortedDeps =
+                                            deps
+                                            |> List.map (canonicalIr true)
+                                            |> List.sortWith (fun a b ->
+                                                let keyOf e =
+                                                    match e with
+                                                    | JArray [ first; _ ] -> toJsonText false first
+                                                    | other -> toJsonText false other
+
+                                                StringComparer.Ordinal.Compare(keyOf a, keyOf b))
+
+                                        JArray [ JString tag; canonicalIr true pkgName; JArray sortedDeps; canonicalIr true pkgBody ]
                                     | true, ("modules" | "types" | "values"), JArray entries when
                                         entries
                                         |> List.forall (function
@@ -647,6 +668,32 @@ module MckComparators =
                     | Some err -> Some(Error err)
                     | None -> Some(Ok())
 
+    let private canonicalizeClassicAttr (el: JsonElement) : IrJson =
+        let rec normNums v =
+            match v with
+            | JNumber raw -> JNumber(canonicalJsonNumber raw)
+            | JArray items -> JArray(items |> List.map normNums)
+            | JObject members -> JObject(members |> List.map (fun (k, mv) -> k, normNums mv))
+            | other -> other
+
+        el |> ofJsonElement |> canonicalIr true |> normNums
+
+    let private tryCompareV3Typed (expRoot: JsonElement) (actRoot: JsonElement) : Result<unit, string> option =
+        match ClassicJson.readDistribution expRoot with
+        | Ok expDist ->
+            match ClassicJson.readDistribution actRoot with
+            | Ok actDist ->
+                let normExp = Morphir.IR.Classic.Attributes.mapDistribution canonicalizeClassicAttr canonicalizeClassicAttr expDist.Distribution
+                let normAct = Morphir.IR.Classic.Attributes.mapDistribution canonicalizeClassicAttr canonicalizeClassicAttr actDist.Distribution
+
+                if normExp = normAct then
+                    Some(Ok())
+                else
+                    Some(Error(boundDiff (lineDiff (canonicalJsonString expRoot true) (canonicalJsonString actRoot true))))
+            | Error err ->
+                Some(Error $"Actual IR v3 distribution is invalid ({err.Rule} at {err.Location}): {err.Message}")
+        | Error _ -> None
+
     /// <summary>Semantic IR comparator supporting Morphir IR v3 and v4 equivalence rules with an optional declared IR node kind.</summary>
     let compareIrSemanticForNode
         (irVersion: string option)
@@ -675,7 +722,13 @@ module MckComparators =
                         else
                             false
 
-                match (if not isV3 then tryCompareV4Typed nodeKind expDoc.RootElement actDoc.RootElement else None) with
+                let typedResultOpt =
+                    if isV3 then
+                        tryCompareV3Typed expDoc.RootElement actDoc.RootElement
+                    else
+                        tryCompareV4Typed nodeKind expDoc.RootElement actDoc.RootElement
+
+                match typedResultOpt with
                 | Some typedResult -> typedResult
                 | None ->
                     let cExp = canonicalIr isV3 (ofJsonElement expDoc.RootElement)

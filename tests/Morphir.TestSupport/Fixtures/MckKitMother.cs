@@ -213,7 +213,122 @@ public static class MckKitMother
             .WithCase(c => c
                 .Named("c2", "Unknown directive")
                 .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithInput("a.json", "{}")
                 .WithRawBlock("#!exepct out.json\n{}"))
+            .Build();
+
+    /// <summary>Deliberate negative mutation combining <c>--ref</c> with an inline payload body.</summary>
+    public static string RefWithInlineBodyCase() =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named("bad-2", "Ref with inline body")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithInput("x.bin", "unexpected", flags: "--ref assets/a.bin", explicitEnd: true))
+            .Build();
+
+    /// <summary>Deliberate negative mutation referencing a path outside the kit root.</summary>
+    public static string EscapingRefPathCase() =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named("bad-3", "Path confinement escape")
+                .WithMeta(requires: ["runtime.wasm.extism-kernel-v1"])
+                .WithRawBlock("#!in g.wasm --ref ../outside.wasm"))
+            .Build();
+
+    /// <summary>Deliberate negative mutation with stray text after <c>#!end</c>.</summary>
+    public static string StrayTextAfterEndCase() =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named("bad-5", "Stray text after end")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithInput("a.json", "{}", explicitEnd: true)
+                .WithRawBlock("\nstray text"))
+            .Build();
+
+    /// <summary>Deliberate negative mutation with invalid hex bytes under <c>--encoding hex</c>.</summary>
+    public static string InvalidHexPayloadCase() =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named("bad-6", "Invalid hex payload")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithInput("a.bin", "ef zz 0", flags: "--encoding hex", explicitEnd: true))
+            .Build();
+
+    /// <summary>Deliberate negative mutation leaving a custom <c>--end</c> block unclosed.</summary>
+    public static string UnclosedCustomEndCase() =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named("bad-7", "Unclosed custom end block")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithInput("a.txt", "#!in inside", flags: "--end NEVER_CLOSED"))
+            .Build();
+
+    /// <summary>Deliberate negative mutation with case-colliding <c>#!in</c> paths (<c>config.json</c> and <c>Config.json</c>).</summary>
+    public static string DuplicateInputPathCollisionCase() =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named("bad-8", "Duplicate case-colliding input paths")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithInput("config.json", "{}")
+                .WithInput("Config.json", "{}"))
+            .Build();
+
+    /// <summary>Deliberate negative mutation with case-colliding <c>#!expect</c> paths (<c>out.json</c> and <c>Out.json</c>).</summary>
+    public static string DuplicateExpectPathCollisionCase() =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named("bad-9", "Duplicate case-colliding expect paths")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithInput("a.json", "{}")
+                .WithExpect("out.json", "{}")
+                .WithExpect("Out.json", "{}"))
+            .Build();
+
+    /// <summary>Deliberate negative mutation prefixing a valid <c>.mck</c> document with a UTF-8 BOM.</summary>
+    public static byte[] Utf8BomPrefixedBytes()
+    {
+        var body = Encoding.UTF8.GetBytes(SingleJsonValueCase("bom-1", "BOM prefixed"));
+        var prefixed = new byte[3 + body.Length];
+        prefixed[0] = 0xEF;
+        prefixed[1] = 0xBB;
+        prefixed[2] = 0xBF;
+        Buffer.BlockCopy(body, 0, prefixed, 3, body.Length);
+        return prefixed;
+    }
+
+    /// <summary>Minimal single-case kit parameterized by case ID, title, capability, and input filename.</summary>
+    public static string MinimalJsonCase(string id, string title, string capability, string inputPath) =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named(id, title)
+                .WithMeta(requires: [capability])
+                .WithInput(inputPath, "{}"))
+            .Build();
+
+    /// <summary>Deliberate negative kit containing drive-qualified / Windows-unsafe case IDs (<c>C:</c> and <c>C:foo</c>).</summary>
+    public static string DriveQualifiedCaseIdsKit() =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named("C:", "Drive root")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithInput("a.json", "{}"))
+            .WithCase(c => c
+                .Named("C:foo", "Drive relative")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithInput("b.json", "{}"))
+            .Build();
+
+    /// <summary>Deliberate negative kit containing case-only-differing case IDs (<c>example</c> and <c>Example</c>).</summary>
+    public static string CaseCollidingIdsKit() =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named("example", "First")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithInput("a.json", "{}"))
+            .WithCase(c => c
+                .Named("Example", "Second")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithInput("b.json", "{}"))
             .Build();
 
     /// <summary>Single <c>runtime.cli.compile-json</c> case with optional driver, inline script, and custom payloads.</summary>
