@@ -256,6 +256,56 @@ let private withSandbox (f: TestSandbox -> unit) =
     use sandbox = TestSandbox.Create("mck-vnext-tests-")
     f sandbox
 
+module private ComparatorFixtureMother =
+    let ionInt (value: int64) = string value
+    let ionFloat (lexeme: string) = lexeme
+    let ionDecimal (lexeme: string) = lexeme
+
+    let ionStruct (fields: (string * string) list) : byte array =
+        let body =
+            fields
+            |> List.map (fun (k, v) -> $"{k}: {v}")
+            |> String.concat ", "
+
+        Encoding.UTF8.GetBytes("{" + body + "}")
+
+    let jsonNumber (lexeme: string) : byte array = Encoding.UTF8.GetBytes lexeme
+
+    let jsonObjectWithInts (entries: (string * int) list) : byte array =
+        use stream = new MemoryStream()
+
+        do
+            use writer = new Utf8JsonWriter(stream)
+            writer.WriteStartObject()
+
+            for k, v in entries do
+                writer.WriteNumber(k, v)
+
+            writer.WriteEndObject()
+
+        stream.ToArray()
+
+    let classicAttrValuesArray (pairs: (string * int) list) : JsonElement =
+        use stream = new MemoryStream()
+
+        do
+            use writer = new Utf8JsonWriter(stream)
+            writer.WriteStartObject()
+            writer.WritePropertyName("values")
+            writer.WriteStartArray()
+
+            for label, n in pairs do
+                writer.WriteStartArray()
+                writer.WriteStringValue(label)
+                writer.WriteNumberValue(n)
+                writer.WriteEndArray()
+
+            writer.WriteEndArray()
+            writer.WriteEndObject()
+
+        use doc = JsonDocument.Parse(stream.ToArray())
+        doc.RootElement.Clone()
+
 module private MckObservationMother =
     let jsonV4Claims =
         CapabilityClaimSet([ CapabilityId.Create "ir.codec.v4.json" ], [], None)
@@ -689,11 +739,111 @@ let prepareVerifyAndRenderTests =
                         Expect.isFalse rep.Qualified "missing case fails qualification"
                         Expect.equal rep.Summary.Failed 1 "1 failed"))
 
+            testCase "verify bounds oversized actual-output files for structured and exact modes" (fun () ->
+                withSandbox (fun sb ->
+                    let writeSparseFile (path: string) (length: int64) =
+                        Directory.CreateDirectory(Path.GetDirectoryName path) |> ignore
+                        use fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None)
+                        fs.SetLength length
+
+                    // 1. Oversized (20 MiB sparse) structured JSON output fails verification cleanly with a bounded size error
+                    let jsonKitDir = Path.Combine(sb.Root, "json-kit")
+                    Directory.CreateDirectory jsonKitDir |> ignore
+                    File.WriteAllText(Path.Combine(jsonKitDir, "case.mck"), MckKitMother.SingleJsonValueCase("big-json", "Big JSON", "in.json", "out.json"))
+
+                    let jsonKit =
+                        match MckParser.loadAndCheckKit (jsonKitDir, null) with
+                        | Ok k -> k
+                        | Error e -> failtest $"Kit failed: {e}"
+
+                    let jsonWork = Path.Combine(sb.Root, "json-work")
+                    let bigJsonOut = Path.Combine(jsonWork, "actual", "big-json", "out.json")
+                    writeSparseFile bigJsonOut (20L * 1024L * 1024L)
+
+                    let jsonObs =
+                        MckObservationMother.observations
+                            jsonKit.KitDigest
+                            (MckObservationMother.libraryBindingTarget "binding")
+                            MckObservationMother.jsonV4Claims
+                            [ MckObservationMother.okRecord "big-json" "actual/big-json/out.json" ]
+
+                    MckJsonCodec.writeFileAtomic (Path.Combine(jsonWork, "observations.json"), MckJsonCodec.serializeObservations jsonObs)
+
+                    match MckWorkspace.verify (jsonKit, jsonWork, false, null) with
+                    | Error msg -> failtest $"Expected bounded failure report, got top-level error: {msg}"
+                    | Ok rep ->
+                        Expect.isFalse rep.Qualified "oversized JSON output must not qualify"
+                        Expect.equal rep.Summary.Failed 1 "1 failed case"
+                        let msg = rep.Results[0].Message |> Option.defaultValue ""
+                        Expect.stringContains msg "exceeding the verifier limit" "reports bounded verifier limit"
+
+                    // 2. Oversized (20 MiB sparse) exact output fails verification via size check without allocating full file
+                    let exactKitDir = Path.Combine(sb.Root, "exact-kit")
+                    Directory.CreateDirectory exactKitDir |> ignore
+
+                    let exactKitText =
+                        MckKitBuilder()
+                            .WithCase(fun c ->
+                                c
+                                    .Named("big-exact", "Big Exact")
+                                    .WithMeta(requires = [| "ir.codec.v4.json.single.value" |])
+                                    .WithInput("in.txt", "hello")
+                                    .WithExpect("out.txt", "hello", compareMode = "exact")
+                                |> ignore)
+                            .Build()
+
+                    File.WriteAllText(Path.Combine(exactKitDir, "exact.mck"), exactKitText)
+
+                    let exactKit =
+                        match MckParser.loadAndCheckKit (exactKitDir, null) with
+                        | Ok k -> k
+                        | Error e -> failtest $"Kit failed: {e}"
+
+                    let exactWork = Path.Combine(sb.Root, "exact-work")
+                    let bigExactOut = Path.Combine(exactWork, "actual", "big-exact", "out.txt")
+                    writeSparseFile bigExactOut (20L * 1024L * 1024L)
+
+                    let exactObs =
+                        MckObservationMother.observations
+                            exactKit.KitDigest
+                            (MckObservationMother.libraryBindingTarget "binding")
+                            MckObservationMother.jsonV4Claims
+                            [ MckObservationMother.okRecord "big-exact" "actual/big-exact/out.txt" ]
+
+                    MckJsonCodec.writeFileAtomic (Path.Combine(exactWork, "observations.json"), MckJsonCodec.serializeObservations exactObs)
+
+                    match MckWorkspace.verify (exactKit, exactWork, false, null) with
+                    | Error msg -> failtest $"Expected bounded failure report, got top-level error: {msg}"
+                    | Ok rep ->
+                        Expect.isFalse rep.Qualified "oversized exact output must not qualify"
+                        Expect.equal rep.Summary.Failed 1 "1 failed case"
+                        let diff = rep.Results[0].Diff |> Option.defaultValue ""
+                        Expect.stringContains diff "differs from expected exact size" "reports exact size mismatch without allocating"))
+
             testCase "ion and ir-semantic comparators handle structural equivalence and detect real differences" (fun () ->
-                Expect.isOk (MckComparators.compareIon (Encoding.UTF8.GetBytes "{a: 1, b: 2}") (Encoding.UTF8.GetBytes "{b: 2, a: 1}")) "Ion struct order ignored"
-                Expect.isOk (MckComparators.compareIon (Encoding.UTF8.GetBytes "{a: 0, a: 0e0}") (Encoding.UTF8.GetBytes "{a: 0e0, a: 0}")) "Ion repeated field with distinct types (int 0 vs float 0e0) orders deterministically"
-                Expect.isOk (MckComparators.compareIon (Encoding.UTF8.GetBytes "{a: 0, a: 0d0}") (Encoding.UTF8.GetBytes "{a: 0d0, a: 0}")) "Ion repeated field with int 0 vs decimal 0d0 orders deterministically"
-                Expect.isError (MckComparators.compareIon (Encoding.UTF8.GetBytes "{a: 1}") (Encoding.UTF8.GetBytes "{a: 2}")) "Ion diff detected"
+                Expect.isOk
+                    (MckComparators.compareIon
+                        (ComparatorFixtureMother.ionStruct [ "a", ComparatorFixtureMother.ionInt 1L; "b", ComparatorFixtureMother.ionInt 2L ])
+                        (ComparatorFixtureMother.ionStruct [ "b", ComparatorFixtureMother.ionInt 2L; "a", ComparatorFixtureMother.ionInt 1L ]))
+                    "Ion struct order ignored"
+
+                Expect.isOk
+                    (MckComparators.compareIon
+                        (ComparatorFixtureMother.ionStruct [ "a", ComparatorFixtureMother.ionInt 0L; "a", ComparatorFixtureMother.ionFloat "0e0" ])
+                        (ComparatorFixtureMother.ionStruct [ "a", ComparatorFixtureMother.ionFloat "0e0"; "a", ComparatorFixtureMother.ionInt 0L ]))
+                    "Ion repeated field with distinct types (int 0 vs float 0e0) orders deterministically"
+
+                Expect.isOk
+                    (MckComparators.compareIon
+                        (ComparatorFixtureMother.ionStruct [ "a", ComparatorFixtureMother.ionInt 0L; "a", ComparatorFixtureMother.ionDecimal "0d0" ])
+                        (ComparatorFixtureMother.ionStruct [ "a", ComparatorFixtureMother.ionDecimal "0d0"; "a", ComparatorFixtureMother.ionInt 0L ]))
+                    "Ion repeated field with int 0 vs decimal 0d0 orders deterministically"
+
+                Expect.isError
+                    (MckComparators.compareIon
+                        (ComparatorFixtureMother.ionStruct [ "a", ComparatorFixtureMother.ionInt 1L ])
+                        (ComparatorFixtureMother.ionStruct [ "a", ComparatorFixtureMother.ionInt 2L ]))
+                    "Ion diff detected"
 
                 // Obtain canonical v4 Morphir IR from the shared FixtureCatalog and GuestKitFakeGuest mothers (rule R13).
                 let catalogV4Bytes = FixtureCatalog.ReadBytes FixtureCatalog.Models.V4DailyRate
@@ -747,13 +897,15 @@ let prepareVerifyAndRenderTests =
                     "omitting user-defined value named 'attributes' must fail"
 
                 // Exact lossless JSON number comparison (no Decimal rounding of tiny exponents)
-                Expect.isError (MckComparators.compareJson (Encoding.UTF8.GetBytes "1e-30") (Encoding.UTF8.GetBytes "0")) "1e-30 must not equal 0"
-                Expect.isOk (MckComparators.compareJson (Encoding.UTF8.GetBytes "1.50") (Encoding.UTF8.GetBytes "15e-1")) "1.50 equals 15e-1"
-                Expect.isOk (MckComparators.compareJson (Encoding.UTF8.GetBytes "0.0") (Encoding.UTF8.GetBytes "-0")) "0.0 equals -0"
+                Expect.isError (MckComparators.compareJson (ComparatorFixtureMother.jsonNumber "1e-30") (ComparatorFixtureMother.jsonNumber "0")) "1e-30 must not equal 0"
+                Expect.isOk (MckComparators.compareJson (ComparatorFixtureMother.jsonNumber "1.50") (ComparatorFixtureMother.jsonNumber "15e-1")) "1.50 equals 15e-1"
+                Expect.isOk (MckComparators.compareJson (ComparatorFixtureMother.jsonNumber "0.0") (ComparatorFixtureMother.jsonNumber "-0")) "0.0 equals -0"
 
                 // Duplicate JSON object properties return Error instead of throwing during zip
-                Expect.isError (MckComparators.compareJson (Encoding.UTF8.GetBytes """{"a":1}""") (Encoding.UTF8.GetBytes """{"a":1,"a":1}""")) "duplicate JSON object member fails cleanly"
-                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"a":1}""") (Encoding.UTF8.GetBytes """{"a":1,"a":1}""")) "duplicate IR object member fails cleanly"
+                let singleMemberObj = ComparatorFixtureMother.jsonObjectWithInts [ "a", 1 ]
+                let duplicateMemberObj = ComparatorFixtureMother.jsonObjectWithInts [ "a", 1; "a", 1 ]
+                Expect.isError (MckComparators.compareJson singleMemberObj duplicateMemberObj) "duplicate JSON object member fails cleanly"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") singleMemberObj duplicateMemberObj) "duplicate IR object member fails cleanly"
 
                 // Standalone non-object IR v4 node (e.g. FQName string) compares cleanly without throwing, including compact tagged and applied References
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.bareTypeRef V4IrNodeMother.sdkBoolFq) (V4IrNodeMother.expandedTypeRef V4IrNodeMother.sdkBoolFq [])) "standalone string IR node compares cleanly"
@@ -802,10 +954,8 @@ let prepareVerifyAndRenderTests =
                     "IR v3 Library dependencies compare independently of wire order"
 
                 // Classic v3 node attributes use JSON-only canonicalization and MUST preserve nested array order (even under a "values" property)
-                use attrDoc1 = JsonDocument.Parse """{"values":[["x",1],["y",2]]}"""
-                use attrDoc2 = JsonDocument.Parse """{"values":[["y",2],["x",1]]}"""
-                let attrEl1 = attrDoc1.RootElement.Clone()
-                let attrEl2 = attrDoc2.RootElement.Clone()
+                let attrEl1 = ComparatorFixtureMother.classicAttrValuesArray [ "x", 1; "y", 2 ]
+                let attrEl2 = ComparatorFixtureMother.classicAttrValuesArray [ "y", 2; "x", 1 ]
 
                 let writeWithAttr attrEl =
                     let mapped = Attributes.mapDistribution (fun _ -> attrEl) (fun _ -> attrEl) baseClassicDist

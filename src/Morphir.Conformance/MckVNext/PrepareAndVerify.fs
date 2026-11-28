@@ -1452,6 +1452,111 @@ module MckWorkspace =
                     |> Result.mapError (fun msg -> $"Path confinement error: {msg}")
                     |> Result.map (fun () -> fullTarget)
 
+    /// <summary>Maximum byte size for structured verifier inputs (observations.json and JSON/IR/Ion/diagnostic actual files).</summary>
+    let [<Literal>] private MaxVerifierStructuredBytes = 16L * 1024L * 1024L
+
+    let private readBoundedFileBytes (maxBytes: int64) (label: string) (fullPath: string) : Result<byte array, string> =
+        use stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read)
+
+        if stream.CanSeek && stream.Length > maxBytes then
+            Error $"{label} is {stream.Length} bytes, exceeding the verifier limit of {maxBytes} bytes."
+        else
+            let initialCap =
+                if stream.CanSeek then
+                    int (min stream.Length 65536L)
+                else
+                    4096
+
+            use buffer = new MemoryStream(initialCap)
+            let chunk = Array.zeroCreate<byte> 65536
+            let mutable total = 0L
+            let mutable exceeded = false
+            let mutable reading = true
+
+            while reading do
+                let read = stream.Read(chunk, 0, chunk.Length)
+
+                if read = 0 then
+                    reading <- false
+                else
+                    total <- total + int64 read
+
+                    if total > maxBytes then
+                        exceeded <- true
+                        reading <- false
+                    else
+                        buffer.Write(chunk, 0, read)
+
+            if exceeded then
+                Error $"{label} exceeds the verifier limit of {maxBytes} bytes."
+            else
+                Ok(buffer.ToArray())
+
+    let private compareExactFile (expected: byte array) (actualPath: string) : Result<unit, string> =
+        use stream = new FileStream(actualPath, FileMode.Open, FileAccess.Read, FileShare.Read)
+
+        if stream.CanSeek && stream.Length <> int64 expected.Length then
+            if stream.Length <= MaxVerifierStructuredBytes && int64 expected.Length <= MaxVerifierStructuredBytes then
+                match readBoundedFileBytes MaxVerifierStructuredBytes "Actual output file" actualPath with
+                | Ok actBytes -> MckComparators.compareExact expected actBytes
+                | Error msg -> Error msg
+            else
+                Error
+                    $"Actual output file size ({stream.Length} bytes) differs from expected exact size ({expected.Length} bytes)."
+        else
+            let chunk = Array.zeroCreate<byte> 65536
+            let mutable offset = 0
+            let mutable mismatchAt: int option = None
+            let mutable extraBytes = false
+            let mutable reading = true
+
+            while reading do
+                let read = stream.Read(chunk, 0, chunk.Length)
+
+                if read = 0 then
+                    reading <- false
+                elif offset + read > expected.Length then
+                    extraBytes <- true
+                    reading <- false
+                else
+                    let expectedSpan = ReadOnlySpan<byte>(expected, offset, read)
+                    let actualSpan = ReadOnlySpan<byte>(chunk, 0, read)
+
+                    if not (expectedSpan.SequenceEqual actualSpan) then
+                        let mutable i = 0
+
+                        while i < read && expected[offset + i] = chunk[i] do
+                            i <- i + 1
+
+                        mismatchAt <- Some(offset + i)
+                        reading <- false
+                    else
+                        offset <- offset + read
+
+            match mismatchAt, extraBytes with
+            | None, false when offset = expected.Length -> Ok()
+            | None, false ->
+                if int64 expected.Length <= MaxVerifierStructuredBytes then
+                    match readBoundedFileBytes MaxVerifierStructuredBytes "Actual output file" actualPath with
+                    | Ok actBytes -> MckComparators.compareExact expected actBytes
+                    | Error msg -> Error msg
+                else
+                    Error $"Actual output file ended early at {offset} bytes (expected {expected.Length} bytes)."
+            | _, true ->
+                if int64 expected.Length <= MaxVerifierStructuredBytes then
+                    match readBoundedFileBytes MaxVerifierStructuredBytes "Actual output file" actualPath with
+                    | Ok actBytes -> MckComparators.compareExact expected actBytes
+                    | Error msg -> Error msg
+                else
+                    Error $"Actual output file exceeds expected exact size ({expected.Length} bytes)."
+            | Some pos, false ->
+                if int64 expected.Length <= MaxVerifierStructuredBytes then
+                    match readBoundedFileBytes MaxVerifierStructuredBytes "Actual output file" actualPath with
+                    | Ok actBytes -> MckComparators.compareExact expected actBytes
+                    | Error msg -> Error msg
+                else
+                    Error $"Exact binary mismatch at byte offset {pos} (expected {expected.Length} bytes)."
+
     let private gradeCase
         (kit: LoadedMckKit)
         (workDir: string)
@@ -1492,42 +1597,53 @@ module MckWorkspace =
                         | Ok expBytes ->
                             let mode = exp.Compare |> Option.defaultValue CompareMode.Exact
 
-                            let tryReadActualBytes () : Result<byte array option, string> =
+                            let tryResolveActualFile () : Result<string option, string> =
                                 // Priority: outputDir/<exp.Path>, then outputPath (if single non-diag expect), then actual/<caseId>/<exp.Path>
-                                match record.OutputDir with
-                                | Some outDir ->
-                                    let rel = $"{outDir.TrimEnd('/')}/{exp.Path}"
+                                let rel =
+                                    match record.OutputDir with
+                                    | Some outDir -> $"{outDir.TrimEnd('/')}/{exp.Path}"
+                                    | None ->
+                                        match record.OutputPath with
+                                        | Some outPath when nonDiagCount <= 1 -> outPath
+                                        | _ -> $"actual/{caseItem.Id.Value}/{exp.Path}"
 
-                                    resolveConfinedActualPath workDir rel
-                                    |> Result.map (fun full -> if File.Exists full then Some(File.ReadAllBytes full) else None)
-                                | None ->
-                                    match record.OutputPath with
-                                    | Some outPath when nonDiagCount <= 1 ->
-                                        resolveConfinedActualPath workDir outPath
-                                        |> Result.map (fun full -> if File.Exists full then Some(File.ReadAllBytes full) else None)
-                                    | _ ->
-                                        let fallback = $"actual/{caseItem.Id.Value}/{exp.Path}"
+                                resolveConfinedActualPath workDir rel
+                                |> Result.map (fun full -> if File.Exists full then Some full else None)
 
-                                        resolveConfinedActualPath workDir fallback
-                                        |> Result.map (fun full -> if File.Exists full then Some(File.ReadAllBytes full) else None)
+                            let tryReadBoundedActualBytes () : Result<byte array option, string> =
+                                match tryResolveActualFile () with
+                                | Error msg -> Error msg
+                                | Ok None -> Ok None
+                                | Ok(Some full) ->
+                                    readBoundedFileBytes MaxVerifierStructuredBytes $"Actual output file '{exp.Path}'" full
+                                    |> Result.map Some
 
                             match mode with
                             | CompareMode.Diagnostic ->
-                                match tryReadActualBytes () with
+                                match tryReadBoundedActualBytes () with
                                 | Error msg -> Error(msg, None)
                                 | Ok maybeBytes ->
                                     match MckComparators.compareDiagnostic expBytes record.Diagnostics maybeBytes with
                                     | Ok() -> checkExpects tail
                                     | Error diff -> Error($"Diagnostic mismatch for '{exp.Path}'.", Some diff)
+                            | CompareMode.Exact ->
+                                match tryResolveActualFile () with
+                                | Error msg -> Error(msg, None)
+                                | Ok None ->
+                                    Error($"Missing actual output file for expectation '{exp.Path}'.", None)
+                                | Ok(Some fullPath) ->
+                                    match compareExactFile expBytes fullPath with
+                                    | Ok() -> checkExpects tail
+                                    | Error diff ->
+                                        Error($"Output mismatch for '{exp.Path}' (compare={mode.WireValue}).", Some diff)
                             | _ ->
-                                match tryReadActualBytes () with
+                                match tryReadBoundedActualBytes () with
                                 | Error msg -> Error(msg, None)
                                 | Ok None ->
                                     Error($"Missing actual output file for expectation '{exp.Path}'.", None)
                                 | Ok(Some actBytes) ->
                                     let cmpRes =
                                         match mode with
-                                        | CompareMode.Exact -> MckComparators.compareExact expBytes actBytes
                                         | CompareMode.Json -> MckComparators.compareJson expBytes actBytes
                                         | CompareMode.IrSemantic ->
                                             let effectiveNode =
@@ -1552,6 +1668,7 @@ module MckWorkspace =
 
                                             MckComparators.compareIrSemanticForNode caseItem.Meta.IrVersion effectiveNode expBytes actBytes
                                         | CompareMode.Ion -> MckComparators.compareIon expBytes actBytes
+                                        | CompareMode.Exact
                                         | CompareMode.Diagnostic -> Ok()
 
                                     match cmpRes with
@@ -1579,7 +1696,7 @@ module MckWorkspace =
         if not (File.Exists obsPath) then
             Error $"Observations file '{obsPath}' does not exist."
         else
-            match MckJsonCodec.parseObservations (File.ReadAllBytes obsPath) with
+            match readBoundedFileBytes MaxVerifierStructuredBytes "Observations file" obsPath |> Result.bind MckJsonCodec.parseObservations with
             | Error msg -> Error msg
             | Ok obs ->
                 if obs.KitDigest <> kit.KitDigest then
