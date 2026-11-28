@@ -406,14 +406,7 @@ module CapabilityResolution =
 
             match err with
             | Some msg -> Error msg
-            | None ->
-                Ok
-                    {
-                        Schema = MckContract.ClaimsSchemaUrl
-                        Include = List.ofSeq includes
-                        Exclude = List.ofSeq excludes
-                        Critical = None
-                    }
+            | None -> Ok(CapabilityClaimSet(List.ofSeq includes, List.ofSeq excludes, None))
 
     /// <summary>Parses a <c>claims.json</c> or <c>claims.toml</c> document with exact prerelease schema matching.</summary>
     [<CompiledName("ParseClaimsFile")>]
@@ -508,14 +501,7 @@ module CapabilityResolution =
                                 | Error msg, _, _
                                 | _, Error msg, _
                                 | _, _, Error msg -> Error msg
-                                | Ok inc, Ok exc, Ok crit ->
-                                    Ok
-                                        {
-                                            Schema = MckContract.ClaimsSchemaUrl
-                                            Include = inc
-                                            Exclude = exc
-                                            Critical = crit
-                                        }
+                                | Ok inc, Ok exc, Ok crit -> Ok(CapabilityClaimSet(inc, exc, crit))
                 with :? JsonException as ex ->
                     Error $"Claims file '{path}' is not valid JSON: {ex.Message}"
             else
@@ -635,14 +621,7 @@ module CapabilityResolution =
                                     | Error msg, _, _
                                     | _, Error msg, _
                                     | _, _, Error msg -> Error msg
-                                    | Ok inc, Ok exc, Ok crit ->
-                                        Ok
-                                            {
-                                                Schema = MckContract.ClaimsSchemaUrl
-                                                Include = inc
-                                                Exclude = exc
-                                                Critical = crit
-                                            }
+                                    | Ok inc, Ok exc, Ok crit -> Ok(CapabilityClaimSet(inc, exc, crit))
                             with ex ->
                                 Error $"Claims file '{path}' is not valid TOML: {ex.Message}"
 
@@ -666,11 +645,4 @@ module CapabilityResolution =
         match parseAll includeIds, parseAll excludeIds with
         | Error msg, _
         | _, Error msg -> Error msg
-        | Ok inc, Ok exc ->
-            Ok
-                {
-                    Schema = MckContract.ClaimsSchemaUrl
-                    Include = inc
-                    Exclude = exc
-                    Critical = None
-                }
+        | Ok inc, Ok exc -> Ok(CapabilityClaimSet(inc, exc, None))

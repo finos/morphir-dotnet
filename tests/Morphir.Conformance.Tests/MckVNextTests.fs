@@ -248,12 +248,7 @@ let capabilityTests =
         [
             testCase "matches all parent capability claim vectors" (fun () ->
                 let mkClaims inc exc : CapabilityClaimSet =
-                    {
-                        Schema = MckContract.ClaimsSchemaUrl
-                        Include = inc |> List.map CapabilityId.Create
-                        Exclude = exc |> List.map CapabilityId.Create
-                        Critical = None
-                    }
+                    CapabilityClaimSet(inc |> List.map CapabilityId.Create, exc |> List.map CapabilityId.Create, None)
 
                 // 1. prefix-covers-descendants
                 let c1 = mkClaims [ "ir.codec.v4.json" ] []
@@ -454,23 +449,13 @@ let prepareVerifyAndRenderTests =
                         | Ok k -> k
                         | Error e -> failtest $"Kit load failed: {e}"
 
-                    let emptyClaims: CapabilityClaimSet =
-                        {
-                            Schema = MckContract.ClaimsSchemaUrl
-                            Include = [ CapabilityId.Create "runtime.cli.compile-json" ]
-                            Exclude = []
-                            Critical = None
-                        }
+                    let emptyClaims =
+                        CapabilityClaimSet([ CapabilityId.Create "runtime.cli.compile-json" ], [], None)
 
                     Expect.isError (MckWorkspace.prepare (kit, emptyClaims, Path.Combine(sb.Root, "empty-work"))) "empty selection refused"
 
-                    let matchingClaims: CapabilityClaimSet =
-                        {
-                            Schema = MckContract.ClaimsSchemaUrl
-                            Include = [ CapabilityId.Create "ir.codec.v4.json"; CapabilityId.Create "ir.codec.v4.ion.single.value" ]
-                            Exclude = []
-                            Critical = None
-                        }
+                    let matchingClaims =
+                        CapabilityClaimSet([ CapabilityId.Create "ir.codec.v4.json"; CapabilityId.Create "ir.codec.v4.ion.single.value" ], [], None)
 
                     let workDir = Path.Combine(sb.Root, "work")
 
@@ -517,13 +502,8 @@ ef bb bf 7b 7d
                         | Ok k -> k
                         | Error e -> failtest $"Kit failed: {e}"
 
-                    let claims: CapabilityClaimSet =
-                        {
-                            Schema = MckContract.ClaimsSchemaUrl
-                            Include = [ CapabilityId.Create "ir.codec.v4.json" ]
-                            Exclude = []
-                            Critical = None
-                        }
+                    let claims =
+                        CapabilityClaimSet([ CapabilityId.Create "ir.codec.v4.json" ], [], None)
 
                     let target: TargetIdentity =
                         {
@@ -538,42 +518,37 @@ ef bb bf 7b 7d
                     File.WriteAllText(Path.Combine(workDir, "actual", "c1", "out.json"), """{"Variable":"x"}""")
 
                     // 1. Passing + under-claim probe on c2
-                    let obsPass: ObservationsDocument =
-                        {
-                            Schema = MckContract.ObservationsSchemaUrl
-                            KitDigest = kit.KitDigest
-                            Target = target
-                            Claims = claims
-                            Records =
-                                [
-                                    {
-                                        CaseId = "c1"
-                                        Status = ObservationStatus.Ok
-                                        OutputPath = Some "actual/c1/out.json"
-                                        OutputDir = None
-                                        Diagnostics = []
-                                        Events = []
-                                        ErrorMessage = None
-                                    }
-                                    {
-                                        CaseId = "c2"
-                                        Status = ObservationStatus.Error
-                                        OutputPath = None
-                                        OutputDir = None
-                                        Diagnostics =
-                                            [
-                                                {
-                                                    Code = "invalid_utf8_bom"
-                                                    Stage = Some "syntax"
-                                                    Cursor = None
-                                                    Message = "UTF-8 BOM rejected"
-                                                }
-                                            ]
-                                        Events = []
-                                        ErrorMessage = None
-                                    }
-                                ]
-                        }
+                    let passRecords =
+                        [
+                            {
+                                CaseId = "c1"
+                                Status = ObservationStatus.Ok
+                                OutputPath = Some "actual/c1/out.json"
+                                OutputDir = None
+                                Diagnostics = []
+                                Events = []
+                                ErrorMessage = None
+                            }
+                            {
+                                CaseId = "c2"
+                                Status = ObservationStatus.Error
+                                OutputPath = None
+                                OutputDir = None
+                                Diagnostics =
+                                    [
+                                        {
+                                            Code = "invalid_utf8_bom"
+                                            Stage = Some "syntax"
+                                            Cursor = None
+                                            Message = "UTF-8 BOM rejected"
+                                        }
+                                    ]
+                                Events = []
+                                ErrorMessage = None
+                            }
+                        ]
+
+                    let obsPass = ObservationsDocument(kit.KitDigest, target, claims, passRecords)
 
                     MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsPass)
                     let reportPath = Path.Combine(sb.Root, "report.json")
@@ -587,9 +562,7 @@ ef bb bf 7b 7d
 
                     // 2. Path traversal in outputPath rejected before reading
                     let obsEscape =
-                        { obsPass with
-                            Records = [ { obsPass.Records[0] with OutputPath = Some "../outside.json" } ]
-                        }
+                        ObservationsDocument(kit.KitDigest, target, claims, [ { passRecords[0] with OutputPath = Some "../outside.json" } ])
 
                     MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsEscape)
                     Expect.isError (MckWorkspace.verify (kit, workDir, false, null)) "rejects path traversal"
@@ -603,20 +576,18 @@ ef bb bf 7b 7d
                         Directory.CreateSymbolicLink(linkDir, outsideDir) |> ignore
 
                         let obsSymlink =
-                            { obsPass with
-                                Records = [ { obsPass.Records[0] with OutputPath = Some "actual/link/out.json" } ]
-                            }
+                            ObservationsDocument(kit.KitDigest, target, claims, [ { passRecords[0] with OutputPath = Some "actual/link/out.json" } ])
 
                         MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsSymlink)
                         Expect.isError (MckWorkspace.verify (kit, workDir, false, null)) "rejects ancestor directory symlink escape"
 
                     // 3. Tampered kit digest rejected
-                    let obsTampered = { obsPass with KitDigest = "sha256-" + String.replicate 64 "0" }
+                    let obsTampered = ObservationsDocument("sha256-" + String.replicate 64 "0", target, claims, passRecords)
                     MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsTampered)
                     Expect.isError (MckWorkspace.verify (kit, workDir, false, null)) "rejects tampered kit digest"
 
                     // 4. Missing required case fails verification
-                    let obsMissing = { obsPass with Records = [] }
+                    let obsMissing = ObservationsDocument(kit.KitDigest, target, claims, [])
                     MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsMissing)
 
                     match MckWorkspace.verify (kit, workDir, false, null) with
@@ -728,8 +699,10 @@ requires = ["ir.codec.v4.json.single.value"]
                         Expect.stringContains html "Capability Index" "includes capability index"
                         Expect.stringContains html "ir.codec.v4.json.single.value" "includes capability tag"
 
-                    // LoadedMckKit must not expose a public constructor (Rule 2: parse, don't validate)
+                    // Invariant-bearing boundary types must not expose public constructors (Rule 2: parse, don't validate)
                     Expect.isEmpty (typeof<LoadedMckKit>.GetConstructors()) "LoadedMckKit has no public constructor"
+                    Expect.isEmpty (typeof<CapabilityClaimSet>.GetConstructors()) "CapabilityClaimSet has no public constructor"
+                    Expect.isEmpty (typeof<ObservationsDocument>.GetConstructors()) "ObservationsDocument has no public constructor"
 
                     // Overwrite refusal against input .mck
                     Expect.isError (MckHtmlRenderer.renderToFile (kit, null, mckPath)) "refuses to overwrite .mck input"
@@ -757,13 +730,7 @@ requires = ["ir.codec.v4.json.single.value"]
                                     Path = None
                                     Arguments = []
                                 }
-                            Claims =
-                                {
-                                    Schema = MckContract.ClaimsSchemaUrl
-                                    Include = [ CapabilityId.Create "ir.codec.v4.json" ]
-                                    Exclude = []
-                                    Critical = None
-                                }
+                            Claims = CapabilityClaimSet([ CapabilityId.Create "ir.codec.v4.json" ], [], None)
                             Qualified = false
                             Summary =
                                 {

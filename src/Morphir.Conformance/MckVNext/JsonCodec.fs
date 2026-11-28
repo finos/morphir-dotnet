@@ -385,6 +385,7 @@ module MckJsonCodec =
                     | true, arr when arr.ValueKind <> JsonValueKind.Array -> Error $"{label}.critical must be an array."
                     | true, arr ->
                         let list = ResizeArray<string>()
+                        let seen = HashSet<string>(StringComparer.Ordinal)
                         let mutable err: string option = None
 
                         for entry in arr.EnumerateArray() do
@@ -392,20 +393,17 @@ module MckJsonCodec =
                                 if entry.ValueKind <> JsonValueKind.String then
                                     err <- Some $"{label}.critical items must be strings."
                                 else
-                                    list.Add(entry.GetString() |> Option.ofObj |> Option.defaultValue "")
+                                    match entry.GetString() with
+                                    | null -> err <- Some $"{label}.critical items must be non-empty."
+                                    | v when String.IsNullOrEmpty v -> err <- Some $"{label}.critical items must be non-empty."
+                                    | v when not (seen.Add v) -> err <- Some $"{label}.critical contains duplicate '{v}'."
+                                    | v -> list.Add v
 
                         match err with
                         | Some msg -> Error msg
                         | None -> Ok(Some(List.ofSeq list))
 
-                critRes
-                |> Result.map (fun crit ->
-                    {
-                        Schema = MckContract.ClaimsSchemaUrl
-                        Include = inc
-                        Exclude = exc
-                        Critical = crit
-                    }))
+                critRes |> Result.map (fun crit -> CapabilityClaimSet(inc, exc, crit)))
 
     let private parseTargetElement (label: string) (el: JsonElement) : Result<TargetIdentity, string> =
         if el.ValueKind <> JsonValueKind.Object then
@@ -603,14 +601,7 @@ module MckJsonCodec =
 
                 match parseDigest label root, targetRes, claimsRes, recordsRes with
                 | Ok digest, Ok target, Ok claims, Ok records ->
-                    Ok
-                        {
-                            Schema = MckContract.ObservationsSchemaUrl
-                            KitDigest = digest
-                            Target = target
-                            Claims = claims
-                            Records = records
-                        }
+                    Ok(ObservationsDocument(digest, target, claims, records))
                 | Error m, _, _, _
                 | _, Error m, _, _
                 | _, _, Error m, _

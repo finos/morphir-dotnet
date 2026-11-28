@@ -156,28 +156,39 @@ type CapabilityEntry =
 
     override this.ToString() = $"{this.Id.Value} ({this.Namespace.WireValue})"
 
-/// <summary>Hierarchical <c>{ include, exclude }</c> capability claim set.</summary>
-type CapabilityClaimSet =
-    {
-        Schema: string
-        Include: CapabilityId list
-        Exclude: CapabilityId list
-        Critical: string list option
-    }
+/// <summary>Validated hierarchical <c>{ include, exclude }</c> capability claim set.</summary>
+/// <remarks>Constructed solely through validated factories so the contract schema URL and critical-list invariants always hold.</remarks>
+[<Sealed>]
+type CapabilityClaimSet internal (includeIds: CapabilityId list, excludeIds: CapabilityId list, critical: string list option) =
+    /// <summary>Exact contract <c>$schema</c> URL for claims documents.</summary>
+    member _.Schema: string = MckContract.ClaimsSchemaUrl
+
+    /// <summary>Included capability prefixes.</summary>
+    member _.Include: CapabilityId list = includeIds
+
+    /// <summary>Excluded capability prefixes.</summary>
+    member _.Exclude: CapabilityId list = excludeIds
+
+    /// <summary>Optional non-empty unique critical feature list.</summary>
+    member _.Critical: string list option = critical
 
     /// <summary>For C# callers: included capability IDs as a read-only list.</summary>
-    member this.IncludeList: IReadOnlyList<CapabilityId> = List.toArray this.Include :> IReadOnlyList<CapabilityId>
+    member _.IncludeList: IReadOnlyList<CapabilityId> = List.toArray includeIds :> IReadOnlyList<CapabilityId>
 
     /// <summary>For C# callers: excluded capability IDs as a read-only list.</summary>
-    member this.ExcludeList: IReadOnlyList<CapabilityId> = List.toArray this.Exclude :> IReadOnlyList<CapabilityId>
+    member _.ExcludeList: IReadOnlyList<CapabilityId> = List.toArray excludeIds :> IReadOnlyList<CapabilityId>
 
     /// <summary>For C# callers: optional critical capability list, or null when omitted.</summary>
-    member this.CriticalList: IReadOnlyList<string> | null =
-        match this.Critical with
+    member _.CriticalList: IReadOnlyList<string> | null =
+        match critical with
         | None -> null
         | Some items -> box (List.toArray items :> IReadOnlyList<string>) :?> IReadOnlyList<string> | null
 
-    override this.ToString() = $"claims(include={this.Include.Length}, exclude={this.Exclude.Length})"
+    /// <summary>For C# callers: creates a validated claim set with the pinned contract schema URL.</summary>
+    static member Create(includeIds: IReadOnlyList<CapabilityId>, excludeIds: IReadOnlyList<CapabilityId>) : CapabilityClaimSet =
+        CapabilityClaimSet(List.ofSeq includeIds, List.ofSeq excludeIds, None)
+
+    override _.ToString() = $"claims(include={includeIds.Length}, exclude={excludeIds.Length})"
 
 /// <summary>Per-capability verification rollup summary.</summary>
 type CapabilitySummary =
@@ -630,16 +641,25 @@ type TargetIdentity =
     override this.ToString() = $"{this.Kind.WireValue}:{this.Name}"
 
 /// <summary>The raw observations handoff document (<c>observations.json</c>).</summary>
-type ObservationsDocument =
-    {
-        Schema: string
-        KitDigest: string
-        Target: TargetIdentity
-        Claims: CapabilityClaimSet
-        Records: ObservationRecord list
-    }
+/// <remarks>Constructed solely through validated factories so the contract schema URL invariant always holds.</remarks>
+[<Sealed>]
+type ObservationsDocument internal (kitDigest: string, target: TargetIdentity, claims: CapabilityClaimSet, records: ObservationRecord list) =
+    /// <summary>Exact contract <c>$schema</c> URL for observations documents.</summary>
+    member _.Schema: string = MckContract.ObservationsSchemaUrl
 
-    /// <summary>For C# callers: creates an observations document.</summary>
+    /// <summary>SHA-256 digest of the kit that produced these observations.</summary>
+    member _.KitDigest: string = kitDigest
+
+    /// <summary>Identity of the subject under test.</summary>
+    member _.Target: TargetIdentity = target
+
+    /// <summary>Validated capability claim set.</summary>
+    member _.Claims: CapabilityClaimSet = claims
+
+    /// <summary>Observed case execution records.</summary>
+    member _.Records: ObservationRecord list = records
+
+    /// <summary>For C# callers: creates an observations document with the pinned contract schema URL.</summary>
     static member Create
         (
             kitDigest: string,
@@ -647,15 +667,9 @@ type ObservationsDocument =
             claims: CapabilityClaimSet,
             records: IReadOnlyList<ObservationRecord>
         ) =
-        {
-            Schema = MckContract.ObservationsSchemaUrl
-            KitDigest = kitDigest
-            Target = target
-            Claims = claims
-            Records = List.ofSeq records
-        }
+        ObservationsDocument(kitDigest, target, claims, List.ofSeq records)
 
-    override this.ToString() = $"observations({this.Records.Length} records, {this.KitDigest})"
+    override _.ToString() = $"observations({records.Length} records, {kitDigest})"
 
 /// <summary>Independent verification verdict for one case.</summary>
 [<RequireQualifiedAccess>]

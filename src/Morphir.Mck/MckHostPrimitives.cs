@@ -471,7 +471,6 @@ public sealed class ManagedProcess : IDisposable
     private readonly object _stderrLock = new();
     private readonly Task _stderrPump;
     private bool _disposed;
-    private bool _stdoutReadByStreaming;
 
     public ManagedProcess(ProcessStartInfo psi, int timeoutMs, int maxStderrBytes, CancellationToken ct)
     {
@@ -528,7 +527,6 @@ public sealed class ManagedProcess : IDisposable
 
     public string? ReadLine(int? timeoutMs = null)
     {
-        _stdoutReadByStreaming = true;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
         cts.CancelAfter(timeoutMs ?? _timeoutMs);
         try
@@ -559,7 +557,6 @@ public sealed class ManagedProcess : IDisposable
 
     public byte[]? ReadFrame(int? timeoutMs = null)
     {
-        _stdoutReadByStreaming = true;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
         cts.CancelAfter(timeoutMs ?? _timeoutMs);
         try
@@ -599,7 +596,6 @@ public sealed class ManagedProcess : IDisposable
 
     public byte[] ReadBytes(int maxBytes)
     {
-        _stdoutReadByStreaming = true;
         var cap = Math.Clamp(maxBytes, 1, 16 * 1024 * 1024);
         var buf = new byte[cap];
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
@@ -629,15 +625,41 @@ public sealed class ManagedProcess : IDisposable
         }
     }
 
+    private async Task<string> DrainRemainingStdoutAsync()
+    {
+        const int MaxCapturedChars = 16 * 1024 * 1024;
+        var sb = new StringBuilder();
+        var buf = new char[4096];
+        try
+        {
+            while (true)
+            {
+                var read = await _process.StandardOutput.ReadAsync(buf, 0, buf.Length).ConfigureAwait(false);
+                if (read == 0)
+                    break;
+
+                if (sb.Length < MaxCapturedChars)
+                {
+                    var toAppend = Math.Min(read, MaxCapturedChars - sb.Length);
+                    sb.Append(buf, 0, toAppend);
+                }
+            }
+        }
+        catch
+        {
+            // pipe closed on process termination
+        }
+
+        return sb.ToString();
+    }
+
     public ProcessExitResult WaitExit(int? overrideTimeoutMs = null)
     {
         var limit = overrideTimeoutMs ?? _timeoutMs;
-        Task<string>? stdoutTask = null;
-        if (!_stdoutReadByStreaming)
-        {
-            try { _process.StandardInput.Close(); } catch { /* ignore */ }
-            stdoutTask = _process.StandardOutput.ReadToEndAsync();
-        }
+        // Always close stdin and drain remaining stdout on exit-wait, even after streaming reads,
+        // so targets waiting for EOF or writing past OS pipe capacity do not deadlock.
+        try { _process.StandardInput.Close(); } catch { /* ignore */ }
+        var stdoutTask = Task.Run(DrainRemainingStdoutAsync);
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
         cts.CancelAfter(limit);
@@ -657,10 +679,7 @@ public sealed class ManagedProcess : IDisposable
         try { _stderrPump.Wait(TimeSpan.FromSeconds(2)); } catch { /* ignore */ }
 
         var stdout = "";
-        if (stdoutTask is not null)
-        {
-            try { stdout = stdoutTask.Wait(TimeSpan.FromSeconds(2)) ? stdoutTask.Result : ""; } catch { /* ignore */ }
-        }
+        try { stdout = stdoutTask.Wait(TimeSpan.FromSeconds(2)) ? stdoutTask.Result : ""; } catch { /* ignore */ }
 
         var stderr = GetCapturedStderr();
         if (timedOut)

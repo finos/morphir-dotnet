@@ -530,6 +530,41 @@ public sealed class MckVNextCommandTests
     }
 
     [Test]
+    public async Task ManagedProcessWaitExitDrainsRemainingStdoutAndClosesStdinAfterStreamingRead()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        await using var sb = TestSandbox.Create("mck-vnext-drain-");
+        var scriptPath = sb.PathOf("chatty.sh");
+        // Prints first line, waits for stdin EOF, then writes >256 KB to stdout (exceeding OS pipe buffer) and exits 0.
+        File.WriteAllText(scriptPath, """
+            #!/bin/sh
+            echo "first-line"
+            cat >/dev/null
+            awk 'BEGIN { for (i = 0; i < 4000; i++) printf "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n" }'
+            """);
+
+        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh")
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add(scriptPath);
+
+        using var proc = new ManagedProcess(psi, timeoutMs: 5_000, maxStderrBytes: 65_536, CancellationToken.None);
+        var first = proc.ReadLine(2_000);
+        first.Should().Be("first-line");
+
+        var result = proc.WaitExit(5_000);
+        result.ExitCode.Should().Be(0);
+        result.TimedOut.Should().BeFalse();
+        result.Stdout.Length.Should().BeGreaterThan(200_000);
+    }
+
+    [Test]
     public async Task HelpListsAllVNextSubcommands()
     {
         var help = await RunAsync("--help");
