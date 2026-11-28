@@ -424,27 +424,7 @@ let prepareVerifyAndRenderTests =
                     let kitDir = Path.Combine(sb.Root, "kit")
                     Directory.CreateDirectory kitDir |> ignore
 
-                    let mck =
-                        """#!case c1 Exact and JSON
-#!meta
-requires = ["ir.codec.v4.json.single.value"]
-#!in in.json
-{"Variable":"x"}
-#!expect out.json --compare json
-{"Variable": "x"}
-#!end
-
-#!case c2 Diagnostic
-#!meta
-requires = ["ir.codec.v4.ion.single.value"]
-#!in bad.json --encoding hex
-ef bb bf 7b 7d
-#!expect diag.json --compare diagnostic
-{ "code": "invalid_utf8_bom", "stage": "syntax" }
-#!end
-"""
-
-                    File.WriteAllText(Path.Combine(kitDir, "suite.mck"), mck)
+                    File.WriteAllText(Path.Combine(kitDir, "suite.mck"), MckKitMother.VerifyUnderclaimSuite())
 
                     let kit =
                         match MckParser.loadAndCheckKit (kitDir, null) with
@@ -655,26 +635,64 @@ ef bb bf 7b 7d
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") refMin1 refMin1) "attributed Reference matches itself"
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") refMin1 refMin2) "attributed References with distinct constraints must differ"
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "[true]") (Encoding.UTF8.GetBytes """{"List":[true]}""")) "bare v4 list matches tagged List value"
-                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "[true,false]") (Encoding.UTF8.GetBytes """{"List":[false,true]}""")) "v4 list preserves element order")
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "[true,false]") (Encoding.UTF8.GetBytes """{"List":[false,true]}""")) "v4 list preserves element order"
+
+                // Declared node kind disambiguates v4 Value.List `["x"]` vs Value.Tuple `{"Tuple":["x"]}` from Type.Tuple `["x"]`
+                let bareArrayX = Encoding.UTF8.GetBytes """["x"]"""
+                let taggedTupleX = Encoding.UTF8.GetBytes """{"Tuple":["x"]}"""
+                Expect.isError (MckComparators.compareIrSemanticForNode (Some "4") (Some "Value") bareArrayX taggedTupleX) "Value node rejects List vs Tuple mismatch"
+                Expect.isOk (MckComparators.compareIrSemanticForNode (Some "4") (Some "Type") bareArrayX taggedTupleX) "Type node accepts shorthand Tuple vs tagged Tuple"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") bareArrayX taggedTupleX) "undeclared node kind must not silently pass ambiguous List/Tuple pair"
+
+                // End-to-end verify honors Meta.Node = "Value" when grading ir-semantic expectations
+                withSandbox (fun sb ->
+                    let kitDir = Path.Combine(sb.Root, "node-kit")
+                    Directory.CreateDirectory kitDir |> ignore
+                    File.WriteAllText(Path.Combine(kitDir, "value-node.mck"), MckKitMother.V4IrSemanticNodeCase("val-list-1", "Value", """["x"]"""))
+
+                    let kit =
+                        match MckParser.loadAndCheckKit (kitDir, null) with
+                        | Ok k -> k
+                        | Error e -> failtest $"Kit failed: {e}"
+
+                    let workDir = Path.Combine(sb.Root, "node-work")
+                    Directory.CreateDirectory(Path.Combine(workDir, "actual", "val-list-1")) |> ignore
+                    File.WriteAllText(Path.Combine(workDir, "actual", "val-list-1", "out.json"), """{"Tuple":["x"]}""")
+
+                    let claims = CapabilityClaimSet([ CapabilityId.Create "ir.codec.v4.json" ], [], None)
+
+                    let target: TargetIdentity =
+                        {
+                            Kind = TargetKind.LibraryBinding
+                            Name = "codec"
+                            Path = None
+                            Arguments = []
+                        }
+
+                    let recItem: ObservationRecord =
+                        {
+                            CaseId = "val-list-1"
+                            Status = ObservationStatus.Ok
+                            OutputPath = Some "actual/val-list-1/out.json"
+                            OutputDir = None
+                            Diagnostics = []
+                            Events = []
+                            ErrorMessage = None
+                        }
+
+                    let obs = ObservationsDocument(kit.KitDigest, target, claims, [ recItem ])
+                    MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obs)
+
+                    match MckWorkspace.verify (kit, workDir, false, null) with
+                    | Error msg -> failtest msg
+                    | Ok rep ->
+                        Expect.isFalse rep.Qualified "Value case must reject Tuple output for List expectation"
+                        Expect.equal rep.Summary.Failed 1 "1 failed case"))
 
             testCase "html renderer escapes script tags, stays offline, checks report digest, and refuses overwrites" (fun () ->
                 withSandbox (fun sb ->
                     let mckPath = Path.Combine(sb.Root, "xss.mck")
-
-                    let xssMck =
-                        """#!markdown
-Hello <script>alert("md")</script> world.
-
-#!case xss-1 Escape payloads
-#!meta
-requires = ["ir.codec.v4.json.single.value"]
-#!in payload.txt
-<script>alert("in")</script>
-#!expect payload.txt --compare exact
-<script>alert("expect")</script>
-"""
-
-                    File.WriteAllText(mckPath, xssMck)
+                    File.WriteAllText(mckPath, MckKitMother.XssPayloadCase())
 
                     let kit =
                         match MckParser.loadAndCheckKit (mckPath, null) with

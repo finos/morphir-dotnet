@@ -6,6 +6,7 @@ using FluentAssertions;
 using Morphir.Conformance.MckVNext;
 using Morphir.Mck;
 using Morphir.TestSupport;
+using Morphir.TestSupport.Fixtures;
 
 namespace Morphir.Mck.Tests;
 
@@ -48,15 +49,7 @@ public sealed class MckVNextCommandTests
     {
         await using var sb = TestSandbox.Create("mck-vnext-check-");
         var validPath = sb.PathOf("valid.mck");
-        File.WriteAllText(validPath, """
-            #!case c1 Valid case
-            #!meta
-            requires = ["ir.codec.v4.json.single.value"]
-            #!in value.json
-            {"Variable":"x"}
-            #!expect value.json --compare json
-            {"Variable": "x"}
-            """);
+        File.WriteAllText(validPath, MckKitMother.SingleJsonValueCase());
 
         var ok = await RunAsync("check", validPath, "--json");
         ok.ExitCode.Should().Be(0, ok.Stderr);
@@ -66,13 +59,7 @@ public sealed class MckVNextCommandTests
         doc.RootElement.GetProperty("cases").GetInt32().Should().Be(1);
 
         var invalidPath = sb.PathOf("invalid.mck");
-        File.WriteAllText(invalidPath, """
-            #!case c2 Unknown directive
-            #!meta
-            requires = ["ir.codec.v4.json.single.value"]
-            #!exepct out.json
-            {}
-            """);
+        File.WriteAllText(invalidPath, MckKitMother.UnknownDirectiveCase());
 
         var bad = await RunAsync("check", invalidPath);
         bad.ExitCode.Should().Be(1);
@@ -85,13 +72,7 @@ public sealed class MckVNextCommandTests
         await using var sb = TestSandbox.Create("mck-vnext-usage-");
         var kitPath = sb.PathOf("suite.mck");
         var reportPath = sb.PathOf("report.json");
-        File.WriteAllText(kitPath, """
-            #!case c1 Sample
-            #!meta
-            requires = ["runtime.cli.compile-json"]
-            #!in a.txt
-            hello
-            """);
+        File.WriteAllText(kitPath, MckKitMother.CliCompileCase("c1", "Sample", inputContent: "hello", expectPath: null, expectContent: null));
 
         var missingTarget = await RunAsync("run", "--kit", kitPath, "--report", reportPath);
         missingTarget.ExitCode.Should().Be(2);
@@ -109,24 +90,12 @@ public sealed class MckVNextCommandTests
         await using var sb = TestSandbox.Create("mck-vnext-prep-ver-");
         var kitDir = sb.PathOf("kit");
         Directory.CreateDirectory(kitDir);
-        File.WriteAllText(Path.Combine(kitDir, "values.mck"), """
-            #!markdown
-            # Values Kit
-            #!case values-0002 Variable spelling
-            #!meta
-            requires = ["ir.codec.v4.json.single.value"]
-            #!in value.json
-            {"Variable":"x"}
-            #!expect canonical.json --compare json
-            { "Variable": "x" }
-            """);
+        File.WriteAllText(
+            Path.Combine(kitDir, "values.mck"),
+            MckKitMother.SingleJsonValueCase("values-0002", "Variable spelling", "value.json", "canonical.json", markdownHeader: "# Values Kit"));
 
         var claimsPath = sb.PathOf("claims.toml");
-        File.WriteAllText(claimsPath, $"""
-            #:schema {MckContract.ClaimsSchemaUrl}
-            include = ["ir.codec.v4.json"]
-            exclude = []
-            """);
+        File.WriteAllText(claimsPath, MckKitMother.ClaimsToml(MckContract.ClaimsSchemaUrl, ["ir.codec.v4.json"]));
 
         var workDir = sb.PathOf("work");
         var prep = await RunAsync("prepare", "--kit", kitDir, "--claims", claimsPath, "--out", workDir);
@@ -213,16 +182,17 @@ public sealed class MckVNextCommandTests
             }
             """);
 
-        File.WriteAllText(Path.Combine(kitDir, "good.mck"), """
-            #!case drv-good Good driver execution
-            #!meta
-            requires = ["runtime.cli.compile-json"]
-            driver = "drivers/good.js"
-            #!in hello.txt
-            hello
-            #!expect out.txt --compare exact
-            HELLO
-            """);
+        File.WriteAllText(
+            Path.Combine(kitDir, "good.mck"),
+            MckKitMother.CliCompileCase(
+                "drv-good",
+                "Good driver execution",
+                inputPath: "hello.txt",
+                inputContent: "hello",
+                expectPath: "out.txt",
+                expectContent: "HELLO",
+                compareMode: "exact",
+                driver: "drivers/good.js"));
 
         var workGood = sb.PathOf("work-good");
         var reportGood = sb.PathOf("report-good.json");
@@ -236,48 +206,7 @@ public sealed class MckVNextCommandTests
         // 2. Hostile scripts: #!expect access, sandbox escape, infinite loop
         var hostileKit = sb.PathOf("hostile-kit");
         Directory.CreateDirectory(hostileKit);
-        File.WriteAllText(Path.Combine(hostileKit, "hostile.mck"), """
-            #!case h1 Read expect forbidden
-            #!meta
-            requires = ["runtime.cli.compile-json"]
-            #!in a.txt
-            a
-            #!expect a.txt
-            secret
-            #!script
-            export function run(ctx) {
-                const x = ctx.kit.expect;
-                ctx.actual.writeText("a.txt", String(x));
-            }
-            #!end
-
-            #!case h2 Path traversal forbidden
-            #!meta
-            requires = ["runtime.cli.compile-json"]
-            #!in a.txt
-            a
-            #!expect a.txt
-            ok
-            #!script
-            export function run(ctx) {
-                const work = ctx.sandbox.create();
-                work.readBytes("../outside.txt");
-            }
-            #!end
-
-            #!case h3 Infinite loop bounded
-            #!meta
-            requires = ["runtime.cli.compile-json"]
-            #!in a.txt
-            a
-            #!expect a.txt
-            ok
-            #!script
-            export function run(ctx) {
-                while (true) {}
-            }
-            #!end
-            """);
+        File.WriteAllText(Path.Combine(hostileKit, "hostile.mck"), MckKitMother.HostileDriverSuite());
 
         var workHostile = sb.PathOf("work-hostile");
         var reportHostile = sb.PathOf("report-hostile.json");
@@ -306,15 +235,7 @@ public sealed class MckVNextCommandTests
     {
         await using var sb = TestSandbox.Create("mck-vnext-timeout-");
         var kitPath = sb.PathOf("timeout.mck");
-        File.WriteAllText(kitPath, """
-            #!case h-proc-timeout Runaway subprocess
-            #!meta
-            requires = ["runtime.cli.compile-json"]
-            #!in a.txt
-            a
-            #!expect a.txt
-            ok
-            """);
+        File.WriteAllText(kitPath, MckKitMother.CliCompileCase("h-proc-timeout", "Runaway subprocess"));
 
         MckVNextApi.TryLoadAndCheckKit(kitPath, null, out var kit, out _).Should().BeTrue();
         var target = TargetIdentity.Create(TargetKind.Executable, "dotnet", Dotnet, ["exec", MckDll]);
@@ -349,20 +270,20 @@ public sealed class MckVNextCommandTests
         var reportPath = sb.PathOf("report.json");
 
         // First run writes expected file and passes
-        File.WriteAllText(mckPath, """
-            #!case stale-1 Stale output isolation
-            #!meta
-            requires = ["runtime.cli.compile-json"]
-            #!in a.txt
-            ok
-            #!expect out.txt --compare exact
-            ok
-            #!script
-            export function run(ctx) {
-                ctx.actual.writeText("out.txt", "ok\n");
-            }
-            #!end
-            """);
+        File.WriteAllText(
+            mckPath,
+            MckKitMother.CliCompileCase(
+                "stale-1",
+                "Stale output isolation",
+                inputContent: "ok",
+                expectPath: "out.txt",
+                expectContent: "ok",
+                compareMode: "exact",
+                inlineScript: """
+                    export function run(ctx) {
+                        ctx.actual.writeText("out.txt", "ok\n");
+                    }
+                    """));
 
         var first = await RunAsync(
             "run", "--kit", kitDir,
@@ -372,20 +293,20 @@ public sealed class MckVNextCommandTests
         first.ExitCode.Should().Be(0, first.Stderr + "\n" + first.Stdout);
 
         // Second run reuses --out, but driver no longer writes out.txt -> MUST fail instead of grading stale file!
-        File.WriteAllText(mckPath, """
-            #!case stale-1 Stale output isolation
-            #!meta
-            requires = ["runtime.cli.compile-json"]
-            #!in a.txt
-            ok
-            #!expect out.txt --compare exact
-            ok
-            #!script
-            export function run(ctx) {
-                ctx.observe("noop", { ok: true });
-            }
-            #!end
-            """);
+        File.WriteAllText(
+            mckPath,
+            MckKitMother.CliCompileCase(
+                "stale-1",
+                "Stale output isolation",
+                inputContent: "ok",
+                expectPath: "out.txt",
+                expectContent: "ok",
+                compareMode: "exact",
+                inlineScript: """
+                    export function run(ctx) {
+                        ctx.observe("noop", { ok: true });
+                    }
+                    """));
 
         var second = await RunAsync(
             "run", "--kit", kitDir,
@@ -400,15 +321,7 @@ public sealed class MckVNextCommandTests
     {
         await using var sb = TestSandbox.Create("mck-vnext-stdin-deadline-");
         var kitPath = sb.PathOf("stdin.mck");
-        File.WriteAllText(kitPath, """
-            #!case stdin-timeout Stdin write deadline
-            #!meta
-            requires = ["runtime.cli.compile-json"]
-            #!in a.txt
-            a
-            #!expect a.txt
-            ok
-            """);
+        File.WriteAllText(kitPath, MckKitMother.CliCompileCase("stdin-timeout", "Stdin write deadline"));
 
         MckVNextApi.TryLoadAndCheckKit(kitPath, null, out var kit, out _).Should().BeTrue();
         var target = TargetIdentity.Create(TargetKind.Executable, "process-helper", Dotnet, ["exec", ProcessHelper.AssemblyPath, "sleep", "30000"]);
@@ -438,22 +351,12 @@ public sealed class MckVNextCommandTests
         await using var sb = TestSandbox.Create("mck-vnext-exec-");
         var kitDir = sb.PathOf("kit");
         Directory.CreateDirectory(kitDir);
-        File.WriteAllText(Path.Combine(kitDir, "exec.mck"), """
-            #!case exec-1 Echo JSON
-            #!meta
-            requires = ["ir.codec.v4.json.single.value"]
-            #!in input.json
-            {"Variable":"x"}
-            #!expect output.json --compare json
-            { "Variable": "x" }
-            """);
+        File.WriteAllText(
+            Path.Combine(kitDir, "exec.mck"),
+            MckKitMother.SingleJsonValueCase("exec-1", "Echo JSON", "input.json", "output.json"));
 
         var claimsPath = sb.PathOf("claims.toml");
-        File.WriteAllText(claimsPath, $"""
-            #:schema {MckContract.ClaimsSchemaUrl}
-            include = ["ir.codec.v4.json"]
-            exclude = []
-            """);
+        File.WriteAllText(claimsPath, MckKitMother.ClaimsToml(MckContract.ClaimsSchemaUrl, ["ir.codec.v4.json"]));
 
         var workDir = sb.PathOf("work");
         var reportPath = sb.PathOf("report.json");
@@ -493,15 +396,15 @@ public sealed class MckVNextCommandTests
         var sentinelFile = Path.Combine(outsideDir, "config.json");
         File.WriteAllText(sentinelFile, """{"preserved":true}""");
 
-        File.WriteAllText(Path.Combine(kitDir, "sym.mck"), """
-            #!case sym-1 Materialize into symlinked subdir
-            #!meta
-            requires = ["runtime.cli.compile-json"]
-            #!in linked/config.json
-            {"overwritten":true}
-            #!expect ok.txt
-            ok
-            """);
+        File.WriteAllText(
+            Path.Combine(kitDir, "sym.mck"),
+            MckKitMother.CliCompileCase(
+                "sym-1",
+                "Materialize into symlinked subdir",
+                inputPath: "linked/config.json",
+                inputContent: """{"overwritten":true}""",
+                expectPath: "ok.txt",
+                expectContent: "ok"));
 
         MckVNextApi.TryLoadAndCheckKit(kitDir, null, out var kit, out _).Should().BeTrue();
         var target = TargetIdentity.Create(TargetKind.Executable, "dummy", Dotnet, []);
@@ -554,15 +457,7 @@ public sealed class MckVNextCommandTests
         await using var sb = TestSandbox.Create("mck-vnext-mep-kind-");
         var kitDir = sb.PathOf("kit");
         Directory.CreateDirectory(kitDir);
-        File.WriteAllText(Path.Combine(kitDir, "one.mck"), """
-            #!case mep-kind-1 Reject library binding in ConnectMep
-            #!meta
-            requires = ["mep.0_2.lifecycle"]
-            #!in a.txt
-            a
-            #!expect a.txt
-            a
-            """);
+        File.WriteAllText(Path.Combine(kitDir, "one.mck"), MckKitMother.MepLifecycleCase("mep-kind-1", "Reject library binding in ConnectMep"));
 
         MckVNextApi.TryLoadAndCheckKit(kitDir, null, out var kit, out _).Should().BeTrue();
         var libTarget = TargetIdentity.Create(TargetKind.LibraryBinding, "lib", null, []);
@@ -608,15 +503,7 @@ public sealed class MckVNextCommandTests
         await using var sb = TestSandbox.Create("mck-vnext-badid-");
         var kitDir = sb.PathOf("kit");
         Directory.CreateDirectory(kitDir);
-        File.WriteAllText(Path.Combine(kitDir, "ok.mck"), """
-            #!case valid-1 Valid case
-            #!meta
-            requires = ["runtime.cli.compile-json"]
-            #!in a.txt
-            a
-            #!expect a.txt
-            a
-            """);
+        File.WriteAllText(Path.Combine(kitDir, "ok.mck"), MckKitMother.CliCompileCase("valid-1", "Valid case", expectContent: "a"));
 
         MckVNextApi.TryLoadAndCheckKit(kitDir, null, out var kit, out _).Should().BeTrue();
         var valid = kit!.AllCasesList[0];

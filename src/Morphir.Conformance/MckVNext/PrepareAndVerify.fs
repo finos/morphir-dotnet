@@ -587,7 +587,7 @@ module MckComparators =
         | _ when left = right -> None
         | _ -> Some $"at {path}: expected {toJsonText false left}, found {toJsonText false right}"
 
-    let private tryCompareV4Typed (expRoot: JsonElement) (actRoot: JsonElement) : Result<unit, string> option =
+    let private tryCompareV4Typed (nodeKind: string option) (expRoot: JsonElement) (actRoot: JsonElement) : Result<unit, string> option =
         let formatCanonical (write: 'a -> Result<byte array, V4WriteError>) (fallback: JsonElement) (v: 'a) =
             match write v with
             | Ok bytes -> Encoding.UTF8.GetString bytes
@@ -601,26 +601,59 @@ module MckComparators =
                 let actText = formatCanonical write actRoot act
                 Error(boundDiff (lineDiff expText actText))
 
-        match V4Json.readDistribution expRoot with
-        | Ok expDist ->
-            match V4Json.readDistribution actRoot with
-            | Ok actDist ->
-                Some(comparePair (fun (d: V4Document) -> V4JsonWriter.writeDistribution true d.Distribution) expDist actDist)
-            | Error err ->
-                Some(Error $"Actual IR v4 distribution is invalid ({err.Rule} at {err.Location}): {err.Message}")
-        | Error _ ->
-            match V4Json.readType expRoot, V4Json.readType actRoot with
-            | Ok expT, Ok actT -> Some(comparePair (V4JsonWriter.writeType true) expT actT)
-            | _ ->
-                match V4Json.readValue expRoot, V4Json.readValue actRoot with
-                | Ok expV, Ok actV -> Some(comparePair (V4JsonWriter.writeValue true) expV actV)
-                | _ ->
-                    match V4Json.readPattern expRoot, V4Json.readPattern actRoot with
-                    | Ok expP, Ok actP -> Some(comparePair (V4JsonWriter.writePattern true) expP actP)
-                    | _ -> None
+        let compareStrict label read write =
+            match read expRoot with
+            | Ok expVal ->
+                match read actRoot with
+                | Ok actVal -> Some(comparePair write expVal actVal)
+                | Error err -> Some(Error $"Actual IR v4 {label} is invalid ({err.Rule} at {err.Location}): {err.Message}")
+            | Error _ -> None
 
-    /// <summary>Semantic IR comparator supporting Morphir IR v3 and v4 equivalence rules.</summary>
-    let compareIrSemantic (irVersion: string option) (expected: byte array) (actual: byte array) : Result<unit, string> =
+        let compareIfBothDecode read write =
+            match read expRoot, read actRoot with
+            | Ok expVal, Ok actVal -> Some(comparePair write expVal actVal)
+            | _ -> None
+
+        match nodeKind |> Option.map (fun s -> s.Trim().ToLowerInvariant()) with
+        | Some("distribution" | "document" | "library" | "specs" | "package") ->
+            compareStrict "distribution" V4Json.readDistribution (fun (d: V4Document) -> V4JsonWriter.writeDistribution true d.Distribution)
+        | Some "type" ->
+            compareStrict "Type" V4Json.readType (V4JsonWriter.writeType true)
+        | Some "value" ->
+            compareStrict "Value" V4Json.readValue (V4JsonWriter.writeValue true)
+        | Some "pattern" ->
+            compareStrict "Pattern" V4Json.readPattern (V4JsonWriter.writePattern true)
+        | Some _ ->
+            compareStrict "distribution" V4Json.readDistribution (fun (d: V4Document) -> V4JsonWriter.writeDistribution true d.Distribution)
+        | None ->
+            match compareStrict "distribution" V4Json.readDistribution (fun (d: V4Document) -> V4JsonWriter.writeDistribution true d.Distribution) with
+            | Some res -> Some res
+            | None ->
+                // Without a declared node kind, check every standalone v4 reader that decodes both sides so an
+                // ambiguous pair (e.g. `["x"]` vs `{"Tuple":["x"]}`, identical as Type.Tuple but distinct as Value.List
+                // vs Value.Tuple) cannot silently pass because one reader was tried first.
+                let candidates =
+                    [
+                        compareIfBothDecode V4Json.readType (V4JsonWriter.writeType true)
+                        compareIfBothDecode V4Json.readValue (V4JsonWriter.writeValue true)
+                        compareIfBothDecode V4Json.readPattern (V4JsonWriter.writePattern true)
+                    ]
+                    |> List.choose id
+
+                match candidates with
+                | [] -> None
+                | results ->
+                    match results |> List.tryPick (function Error e -> Some e | Ok() -> None) with
+                    | Some err -> Some(Error err)
+                    | None -> Some(Ok())
+
+    /// <summary>Semantic IR comparator supporting Morphir IR v3 and v4 equivalence rules with an optional declared IR node kind.</summary>
+    let compareIrSemanticForNode
+        (irVersion: string option)
+        (nodeKind: string option)
+        (expected: byte array)
+        (actual: byte array)
+        : Result<unit, string> =
         try
             use expDoc = JsonDocument.Parse expected
 
@@ -642,7 +675,7 @@ module MckComparators =
                         else
                             false
 
-                match (if not isV3 then tryCompareV4Typed expDoc.RootElement actDoc.RootElement else None) with
+                match (if not isV3 then tryCompareV4Typed nodeKind expDoc.RootElement actDoc.RootElement else None) with
                 | Some typedResult -> typedResult
                 | None ->
                     let cExp = canonicalIr isV3 (ofJsonElement expDoc.RootElement)
@@ -657,6 +690,10 @@ module MckComparators =
                 Error $"Actual IR output is not valid JSON: {ex.Message}"
         with :? JsonException as ex ->
             Error $"Expected IR payload is not valid JSON: {ex.Message}"
+
+    /// <summary>Semantic IR comparator supporting Morphir IR v3 and v4 equivalence rules.</summary>
+    let compareIrSemantic (irVersion: string option) (expected: byte array) (actual: byte array) : Result<unit, string> =
+        compareIrSemanticForNode irVersion None expected actual
 
     let private encodeIonAtom (text: string) : string =
         $"{text.Length}:{text};"
@@ -1059,7 +1096,26 @@ module MckWorkspace =
                                         match mode with
                                         | CompareMode.Exact -> MckComparators.compareExact expBytes actBytes
                                         | CompareMode.Json -> MckComparators.compareJson expBytes actBytes
-                                        | CompareMode.IrSemantic -> MckComparators.compareIrSemantic caseItem.Meta.IrVersion expBytes actBytes
+                                        | CompareMode.IrSemantic ->
+                                            let effectiveNode =
+                                                match caseItem.Meta.Node with
+                                                | Some _ as explicit -> explicit
+                                                | None ->
+                                                    let inferred =
+                                                        caseItem.Meta.Requires
+                                                        |> List.choose (fun cap ->
+                                                            if cap.Value.EndsWith(".single.value", StringComparison.Ordinal) then Some "Value"
+                                                            elif cap.Value.EndsWith(".single.type", StringComparison.Ordinal) then Some "Type"
+                                                            elif cap.Value.EndsWith(".single.pattern", StringComparison.Ordinal) then Some "Pattern"
+                                                            elif cap.Value.EndsWith(".single.distribution", StringComparison.Ordinal) then Some "Distribution"
+                                                            else None)
+                                                        |> List.distinct
+
+                                                    match inferred with
+                                                    | [ single ] -> Some single
+                                                    | _ -> None
+
+                                            MckComparators.compareIrSemanticForNode caseItem.Meta.IrVersion effectiveNode expBytes actBytes
                                         | CompareMode.Ion -> MckComparators.compareIon expBytes actBytes
                                         | CompareMode.Diagnostic -> Ok()
 

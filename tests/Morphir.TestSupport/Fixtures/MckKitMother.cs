@@ -1,0 +1,335 @@
+// Copyright 2026 FINOS
+// SPDX-License-Identifier: Apache-2.0
+using System.Text;
+
+namespace Morphir.TestSupport.Fixtures;
+
+/// <summary>
+/// Fluent builder for constructing syntactically valid (or deliberately mutated) MCK vNext <c>.mck</c> test kits
+/// without pasting hand-written contract files inline in test methods.
+/// </summary>
+public sealed class MckKitBuilder
+{
+    private readonly List<string> _sections = [];
+
+    /// <summary>Adds a file-level <c>#!markdown</c> prose header.</summary>
+    public MckKitBuilder WithMarkdown(string markdown)
+    {
+        _sections.Add($"#!markdown\n{markdown.TrimEnd('\r', '\n')}");
+        return this;
+    }
+
+    /// <summary>Adds a file-level <c>#!defaults</c> TOML block.</summary>
+    public MckKitBuilder WithDefaults(
+        IReadOnlyList<string>? requires = null,
+        string? op = null,
+        string? node = null,
+        string? driver = null,
+        string? irVersion = null)
+    {
+        var sb = new StringBuilder("#!defaults\n");
+        AppendMetaFields(sb, requires, op, node, driver, irVersion);
+        _sections.Add(sb.ToString().TrimEnd('\n'));
+        return this;
+    }
+
+    /// <summary>Adds a case constructed via <see cref="MckCaseBuilder"/>.</summary>
+    public MckKitBuilder WithCase(Action<MckCaseBuilder> configure)
+    {
+        var caseBuilder = new MckCaseBuilder();
+        configure(caseBuilder);
+        _sections.Add(caseBuilder.Build());
+        return this;
+    }
+
+    /// <summary>Renders the <c>.mck</c> document with normalized LF line endings.</summary>
+    public string Build() => string.Join("\n\n", _sections) + "\n";
+
+    /// <summary>Renders the <c>.mck</c> document as UTF-8 bytes without BOM.</summary>
+    public byte[] BuildBytes() => Encoding.UTF8.GetBytes(Build());
+
+    internal static void AppendMetaFields(
+        StringBuilder sb,
+        IReadOnlyList<string>? requires,
+        string? op,
+        string? node,
+        string? driver,
+        string? irVersion)
+    {
+        if (requires is { Count: > 0 })
+        {
+            var items = string.Join(", ", requires.Select(r => $"\"{r}\""));
+            sb.Append("requires = [").Append(items).Append("]\n");
+        }
+
+        if (op is not null)
+            sb.Append("op = \"").Append(op).Append("\"\n");
+
+        if (node is not null)
+            sb.Append("node = \"").Append(node).Append("\"\n");
+
+        if (driver is not null)
+            sb.Append("driver = \"").Append(driver).Append("\"\n");
+
+        if (irVersion is not null)
+            sb.Append("ir_version = \"").Append(irVersion).Append("\"\n");
+    }
+}
+
+/// <summary>
+/// Builder for a single <c>#!case</c> section inside an <see cref="MckKitBuilder"/>.
+/// </summary>
+public sealed class MckCaseBuilder
+{
+    private string _id = "case-1";
+    private string _title = "Sample case";
+    private string? _description;
+    private IReadOnlyList<string>? _requires;
+    private string? _op;
+    private string? _node;
+    private string? _driver;
+    private string? _irVersion;
+    private readonly List<string> _blocks = [];
+
+    /// <summary>Sets the case identifier and human-readable title.</summary>
+    public MckCaseBuilder Named(string id, string title)
+    {
+        _id = id;
+        _title = title;
+        return this;
+    }
+
+    /// <summary>Sets optional case prose.</summary>
+    public MckCaseBuilder WithDescription(string description)
+    {
+        _description = description;
+        return this;
+    }
+
+    /// <summary>Sets <c>#!meta</c> fields for this case.</summary>
+    public MckCaseBuilder WithMeta(
+        IReadOnlyList<string>? requires = null,
+        string? op = null,
+        string? node = null,
+        string? driver = null,
+        string? irVersion = null)
+    {
+        _requires = requires;
+        _op = op;
+        _node = node;
+        _driver = driver;
+        _irVersion = irVersion;
+        return this;
+    }
+
+    /// <summary>Adds an inline <c>#!in</c> payload block.</summary>
+    public MckCaseBuilder WithInput(string path, string content, string? flags = null, bool explicitEnd = false)
+    {
+        var header = string.IsNullOrWhiteSpace(flags) ? $"#!in {path}" : $"#!in {path} {flags}";
+        var block = $"{header}\n{content.TrimEnd('\r', '\n')}";
+        if (explicitEnd)
+            block += "\n#!end";
+        _blocks.Add(block);
+        return this;
+    }
+
+    /// <summary>Adds an inline <c>#!expect</c> payload block.</summary>
+    public MckCaseBuilder WithExpect(string path, string content, string? compareMode = null, bool explicitEnd = false)
+    {
+        var header = string.IsNullOrWhiteSpace(compareMode)
+            ? $"#!expect {path}"
+            : $"#!expect {path} --compare {compareMode}";
+        var block = $"{header}\n{content.TrimEnd('\r', '\n')}";
+        if (explicitEnd)
+            block += "\n#!end";
+        _blocks.Add(block);
+        return this;
+    }
+
+    /// <summary>Adds an inline <c>#!script</c> block.</summary>
+    public MckCaseBuilder WithInlineScript(string script)
+    {
+        _blocks.Add($"#!script\n{script.TrimEnd('\r', '\n')}\n#!end");
+        return this;
+    }
+
+    /// <summary>Adds a raw block for deliberate negative-syntax test mutations.</summary>
+    public MckCaseBuilder WithRawBlock(string rawDirectiveBlock)
+    {
+        _blocks.Add(rawDirectiveBlock.TrimEnd('\r', '\n'));
+        return this;
+    }
+
+    internal string Build()
+    {
+        var sb = new StringBuilder();
+        sb.Append("#!case ").Append(_id).Append(' ').Append(_title).Append('\n');
+        if (!string.IsNullOrWhiteSpace(_description))
+            sb.Append('\n').Append(_description.TrimEnd('\r', '\n')).Append("\n\n");
+
+        if (_requires is not null || _op is not null || _node is not null || _driver is not null || _irVersion is not null)
+        {
+            sb.Append("#!meta\n");
+            MckKitBuilder.AppendMetaFields(sb, _requires, _op, _node, _driver, _irVersion);
+        }
+
+        foreach (var block in _blocks)
+            sb.Append(block).Append('\n');
+
+        return sb.ToString().TrimEnd('\n');
+    }
+}
+
+/// <summary>
+/// Named object-mother MCK vNext kits and TOML claims fixtures for command, driver, and verification tests.
+/// Contract-sensitive parser files live in <see cref="FixtureCatalog.MckVNext"/>.
+/// </summary>
+public static class MckKitMother
+{
+    /// <summary>Single v4 JSON value case (<c>ir.codec.v4.json.single.value</c>) with variable shorthand payload.</summary>
+    public static string SingleJsonValueCase(
+        string id = "c1",
+        string title = "Valid case",
+        string inputPath = "value.json",
+        string expectPath = "value.json",
+        string? markdownHeader = null)
+    {
+        var builder = new MckKitBuilder();
+        if (markdownHeader is not null)
+            builder.WithMarkdown(markdownHeader);
+
+        return builder
+            .WithCase(c => c
+                .Named(id, title)
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"], node: "Value")
+                .WithInput(inputPath, """{"Variable":"x"}""")
+                .WithExpect(expectPath, """{ "Variable": "x" }""", compareMode: "json"))
+            .Build();
+    }
+
+    /// <summary>Deliberate negative mutation containing an unknown <c>#!exepct</c> directive.</summary>
+    public static string UnknownDirectiveCase() =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named("c2", "Unknown directive")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithRawBlock("#!exepct out.json\n{}"))
+            .Build();
+
+    /// <summary>Single <c>runtime.cli.compile-json</c> case with optional driver, inline script, and custom payloads.</summary>
+    public static string CliCompileCase(
+        string id,
+        string title,
+        string inputPath = "a.txt",
+        string inputContent = "a",
+        string? expectPath = "a.txt",
+        string? expectContent = "ok",
+        string? compareMode = null,
+        string? driver = null,
+        string? inlineScript = null)
+    {
+        return new MckKitBuilder()
+            .WithCase(c =>
+            {
+                c.Named(id, title)
+                    .WithMeta(requires: ["runtime.cli.compile-json"], driver: driver)
+                    .WithInput(inputPath, inputContent);
+                if (expectPath is not null && expectContent is not null)
+                    c.WithExpect(expectPath, expectContent, compareMode: compareMode);
+                if (inlineScript is not null)
+                    c.WithInlineScript(inlineScript);
+            })
+            .Build();
+    }
+
+    /// <summary>Three-case hostile-script suite testing forbidden <c>#!expect</c> access, path traversal, and infinite loops.</summary>
+    public static string HostileDriverSuite() =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named("h1", "Read expect forbidden")
+                .WithMeta(requires: ["runtime.cli.compile-json"])
+                .WithInput("a.txt", "a")
+                .WithExpect("a.txt", "secret")
+                .WithInlineScript("""
+                    export function run(ctx) {
+                        const x = ctx.kit.expect;
+                        ctx.actual.writeText("a.txt", String(x));
+                    }
+                    """))
+            .WithCase(c => c
+                .Named("h2", "Path traversal forbidden")
+                .WithMeta(requires: ["runtime.cli.compile-json"])
+                .WithInput("a.txt", "a")
+                .WithExpect("a.txt", "ok")
+                .WithInlineScript("""
+                    export function run(ctx) {
+                        const work = ctx.sandbox.create();
+                        work.readBytes("../outside.txt");
+                    }
+                    """))
+            .WithCase(c => c
+                .Named("h3", "Infinite loop bounded")
+                .WithMeta(requires: ["runtime.cli.compile-json"])
+                .WithInput("a.txt", "a")
+                .WithExpect("a.txt", "ok")
+                .WithInlineScript("""
+                    export function run(ctx) {
+                        while (true) {}
+                    }
+                    """))
+            .Build();
+
+    /// <summary>Single <c>mep.0_2.lifecycle</c> case for MEP host boundary checks.</summary>
+    public static string MepLifecycleCase(string id, string title) =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named(id, title)
+                .WithMeta(requires: ["mep.0_2.lifecycle"])
+                .WithInput("a.txt", "a")
+                .WithExpect("a.txt", "a"))
+            .Build();
+
+    /// <summary>Two-case suite combining a JSON value case and a hex-encoded BOM diagnostic case for verify/under-claim tests.</summary>
+    public static string VerifyUnderclaimSuite() =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named("c1", "Exact and JSON")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithInput("in.json", """{"Variable":"x"}""")
+                .WithExpect("out.json", """{"Variable": "x"}""", compareMode: "json", explicitEnd: true))
+            .WithCase(c => c
+                .Named("c2", "Diagnostic")
+                .WithMeta(requires: ["ir.codec.v4.ion.single.value"])
+                .WithInput("bad.json", "ef bb bf 7b 7d", flags: "--encoding hex")
+                .WithExpect("diag.json", """{ "code": "invalid_utf8_bom", "stage": "syntax" }""", compareMode: "diagnostic", explicitEnd: true))
+            .Build();
+
+    /// <summary>Single case with <c>&lt;script&gt;</c> tags across markdown, input, and expectation blocks for HTML-escaping checks.</summary>
+    public static string XssPayloadCase() =>
+        new MckKitBuilder()
+            .WithMarkdown("""Hello <script>alert("md")</script> world.""")
+            .WithCase(c => c
+                .Named("xss-1", "Escape payloads")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"])
+                .WithInput("payload.txt", """<script>alert("in")</script>""")
+                .WithExpect("payload.txt", """<script>alert("expect")</script>""", compareMode: "exact"))
+            .Build();
+
+    /// <summary>Single v4 <c>ir-semantic</c> case parameterized by declared <c>node</c> kind (e.g. <c>Value</c> vs <c>Type</c>).</summary>
+    public static string V4IrSemanticNodeCase(string id, string nodeKind, string expectedJson) =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named(id, $"IR semantic {nodeKind} case")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"], node: nodeKind, irVersion: "4")
+                .WithInput("in.json", expectedJson)
+                .WithExpect("out.json", expectedJson, compareMode: "ir-semantic", explicitEnd: true))
+            .Build();
+
+    /// <summary>Renders a TOML claims document pinned to <paramref name="schemaUrl"/>.</summary>
+    public static string ClaimsToml(string schemaUrl, IReadOnlyList<string> include, IReadOnlyList<string>? exclude = null)
+    {
+        var inc = string.Join(", ", include.Select(c => $"\"{c}\""));
+        var exc = string.Join(", ", (exclude ?? []).Select(c => $"\"{c}\""));
+        return $"#:schema {schemaUrl}\ninclude = [{inc}]\nexclude = [{exc}]\n";
+    }
+}
