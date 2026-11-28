@@ -176,6 +176,72 @@ let private withSandbox (f: TestSandbox -> unit) =
     use sandbox = TestSandbox.Create("mck-vnext-tests-")
     f sandbox
 
+module private MckObservationMother =
+    let jsonV4Claims =
+        CapabilityClaimSet([ CapabilityId.Create "ir.codec.v4.json" ], [], None)
+
+    let libraryBindingTarget (name: string) : TargetIdentity =
+        {
+            Kind = TargetKind.LibraryBinding
+            Name = name
+            Path = None
+            Arguments = []
+        }
+
+    let okRecord (caseId: string) (outputPath: string) : ObservationRecord =
+        {
+            CaseId = caseId
+            Status = ObservationStatus.Ok
+            OutputPath = Some outputPath
+            OutputDir = None
+            Diagnostics = []
+            Events = []
+            ErrorMessage = None
+        }
+
+    let bomDiagnosticRecord (caseId: string) : ObservationRecord =
+        {
+            CaseId = caseId
+            Status = ObservationStatus.Error
+            OutputPath = None
+            OutputDir = None
+            Diagnostics =
+                [
+                    {
+                        Code = "invalid_utf8_bom"
+                        Stage = Some "syntax"
+                        Cursor = None
+                        Message = "UTF-8 BOM rejected"
+                    }
+                ]
+            Events = []
+            ErrorMessage = None
+        }
+
+    let observations (kitDigest: string) (target: TargetIdentity) (claims: CapabilityClaimSet) (records: ObservationRecord list) =
+        ObservationsDocument(kitDigest, target, claims, records)
+
+    let failingReport (kitDigest: string) : VerificationReport =
+        {
+            Schema = MckContract.ReportSchemaUrl
+            ContractFamilyVersion = MckContract.ContractFamilyVersion
+            KitDigest = kitDigest
+            Target = libraryBindingTarget "t"
+            Claims = jsonV4Claims
+            Qualified = false
+            Summary =
+                {
+                    Total = 1
+                    Passed = 0
+                    Failed = 1
+                    NotClaimed = 0
+                    Errors = 0
+                    UnderClaims = 0
+                }
+            Capabilities = []
+            Results = []
+        }
+
 // PlatformSpecific: parser and check tests exercise real filesystem paths, CRLF materialization, and reference confinement.
 [<Tests>]
 let parserAndCheckTests =
@@ -481,16 +547,8 @@ let prepareVerifyAndRenderTests =
                         | Ok k -> k
                         | Error e -> failtest $"Kit failed: {e}"
 
-                    let claims =
-                        CapabilityClaimSet([ CapabilityId.Create "ir.codec.v4.json" ], [], None)
-
-                    let target: TargetIdentity =
-                        {
-                            Kind = TargetKind.LibraryBinding
-                            Name = "sample-binding"
-                            Path = None
-                            Arguments = []
-                        }
+                    let claims = MckObservationMother.jsonV4Claims
+                    let target = MckObservationMother.libraryBindingTarget "sample-binding"
 
                     let workDir = Path.Combine(sb.Root, "work")
                     Directory.CreateDirectory(Path.Combine(workDir, "actual", "c1")) |> ignore
@@ -499,35 +557,11 @@ let prepareVerifyAndRenderTests =
                     // 1. Passing + under-claim probe on c2
                     let passRecords =
                         [
-                            {
-                                CaseId = "c1"
-                                Status = ObservationStatus.Ok
-                                OutputPath = Some "actual/c1/out.json"
-                                OutputDir = None
-                                Diagnostics = []
-                                Events = []
-                                ErrorMessage = None
-                            }
-                            {
-                                CaseId = "c2"
-                                Status = ObservationStatus.Error
-                                OutputPath = None
-                                OutputDir = None
-                                Diagnostics =
-                                    [
-                                        {
-                                            Code = "invalid_utf8_bom"
-                                            Stage = Some "syntax"
-                                            Cursor = None
-                                            Message = "UTF-8 BOM rejected"
-                                        }
-                                    ]
-                                Events = []
-                                ErrorMessage = None
-                            }
+                            MckObservationMother.okRecord "c1" "actual/c1/out.json"
+                            MckObservationMother.bomDiagnosticRecord "c2"
                         ]
 
-                    let obsPass = ObservationsDocument(kit.KitDigest, target, claims, passRecords)
+                    let obsPass = MckObservationMother.observations kit.KitDigest target claims passRecords
 
                     MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsPass)
                     let reportPath = Path.Combine(sb.Root, "report.json")
@@ -541,7 +575,7 @@ let prepareVerifyAndRenderTests =
 
                     // 2. Path traversal in outputPath rejected before reading
                     let obsEscape =
-                        ObservationsDocument(kit.KitDigest, target, claims, [ { passRecords[0] with OutputPath = Some "../outside.json" } ])
+                        MckObservationMother.observations kit.KitDigest target claims [ { passRecords[0] with OutputPath = Some "../outside.json" } ]
 
                     MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsEscape)
                     Expect.isError (MckWorkspace.verify (kit, workDir, false, null)) "rejects path traversal"
@@ -555,18 +589,18 @@ let prepareVerifyAndRenderTests =
                         Directory.CreateSymbolicLink(linkDir, outsideDir) |> ignore
 
                         let obsSymlink =
-                            ObservationsDocument(kit.KitDigest, target, claims, [ { passRecords[0] with OutputPath = Some "actual/link/out.json" } ])
+                            MckObservationMother.observations kit.KitDigest target claims [ { passRecords[0] with OutputPath = Some "actual/link/out.json" } ]
 
                         MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsSymlink)
                         Expect.isError (MckWorkspace.verify (kit, workDir, false, null)) "rejects ancestor directory symlink escape"
 
                     // 3. Tampered kit digest rejected
-                    let obsTampered = ObservationsDocument("sha256-" + String.replicate 64 "0", target, claims, passRecords)
+                    let obsTampered = MckObservationMother.observations ("sha256-" + String.replicate 64 "0") target claims passRecords
                     MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsTampered)
                     Expect.isError (MckWorkspace.verify (kit, workDir, false, null)) "rejects tampered kit digest"
 
                     // 4. Missing required case fails verification
-                    let obsMissing = ObservationsDocument(kit.KitDigest, target, claims, [])
+                    let obsMissing = MckObservationMother.observations kit.KitDigest target claims []
                     MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obsMissing)
 
                     match MckWorkspace.verify (kit, workDir, false, null) with
@@ -827,28 +861,13 @@ let prepareVerifyAndRenderTests =
                     Directory.CreateDirectory(Path.Combine(workDir, "actual", "val-list-1")) |> ignore
                     File.WriteAllBytes(Path.Combine(workDir, "actual", "val-list-1", "out.json"), taggedTupleX)
 
-                    let claims = CapabilityClaimSet([ CapabilityId.Create "ir.codec.v4.json" ], [], None)
+                    let obs =
+                        MckObservationMother.observations
+                            kit.KitDigest
+                            (MckObservationMother.libraryBindingTarget "codec")
+                            MckObservationMother.jsonV4Claims
+                            [ MckObservationMother.okRecord "val-list-1" "actual/val-list-1/out.json" ]
 
-                    let target: TargetIdentity =
-                        {
-                            Kind = TargetKind.LibraryBinding
-                            Name = "codec"
-                            Path = None
-                            Arguments = []
-                        }
-
-                    let recItem: ObservationRecord =
-                        {
-                            CaseId = "val-list-1"
-                            Status = ObservationStatus.Ok
-                            OutputPath = Some "actual/val-list-1/out.json"
-                            OutputDir = None
-                            Diagnostics = []
-                            Events = []
-                            ErrorMessage = None
-                        }
-
-                    let obs = ObservationsDocument(kit.KitDigest, target, claims, [ recItem ])
                     MckJsonCodec.writeFileAtomic (Path.Combine(workDir, "observations.json"), MckJsonCodec.serializeObservations obs)
 
                     match MckWorkspace.verify (kit, workDir, false, null) with
@@ -898,33 +917,7 @@ let prepareVerifyAndRenderTests =
 
                     // Digest mismatch report refused without writing output
                     let badReportPath = Path.Combine(sb.Root, "bad-report.json")
-
-                    let badReport: VerificationReport =
-                        {
-                            Schema = MckContract.ReportSchemaUrl
-                            ContractFamilyVersion = MckContract.ContractFamilyVersion
-                            KitDigest = "sha256-" + String.replicate 64 "f"
-                            Target =
-                                {
-                                    Kind = TargetKind.LibraryBinding
-                                    Name = "t"
-                                    Path = None
-                                    Arguments = []
-                                }
-                            Claims = CapabilityClaimSet([ CapabilityId.Create "ir.codec.v4.json" ], [], None)
-                            Qualified = false
-                            Summary =
-                                {
-                                    Total = 1
-                                    Passed = 0
-                                    Failed = 1
-                                    NotClaimed = 0
-                                    Errors = 0
-                                    UnderClaims = 0
-                                }
-                            Capabilities = []
-                            Results = []
-                        }
+                    let badReport = MckObservationMother.failingReport ("sha256-" + String.replicate 64 "f")
 
                     MckJsonCodec.writeFileAtomic (badReportPath, MckJsonCodec.serializeReport badReport)
                     let refusedHtml = Path.Combine(sb.Root, "should-not-exist.html")

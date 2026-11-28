@@ -553,6 +553,28 @@ public sealed class MckVNextCommandTests
             var rec = engine.ExecuteCase(dagScript, "dag.js", hostDag, CancellationToken.None);
             rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"exponential DAG must hit serialization budget, got {rec.Status}: {rec.ErrorMessage}");
         }
+
+        using (var hostSparse = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-sparse"), new MckDriverLimits(), CancellationToken.None))
+        {
+            var sparseScript = """
+                export function run(ctx) {
+                    ctx.actual.writeBytes("big.bin", new Array(1_000_000_000));
+                }
+                """;
+            var rec = engine.ExecuteCase(sparseScript, "sparse.js", hostSparse, CancellationToken.None);
+            rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"oversized sparse byte array must be refused before allocation, got {rec.Status}: {rec.ErrorMessage}");
+        }
+
+        using (var hostArgs = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-args"), new MckDriverLimits(), CancellationToken.None))
+        {
+            var argsScript = """
+                export function run(ctx) {
+                    ctx.process.spawn(ctx.target.path, new Array(1_000_000));
+                }
+                """;
+            var rec = engine.ExecuteCase(argsScript, "args.js", hostArgs, CancellationToken.None);
+            rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"oversized process arg array must be refused before allocation, got {rec.Status}: {rec.ErrorMessage}");
+        }
     }
 
     [Test]

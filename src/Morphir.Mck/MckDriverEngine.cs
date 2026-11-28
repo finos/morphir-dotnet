@@ -220,7 +220,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         sandboxNs.FastSetDataProperty("create", new ClrFunction(engine, "create", (_, _) =>
         {
             var sb = host.CreateSandbox();
-            return WrapSandbox(engine, sb);
+            return WrapSandbox(engine, sb, scriptDeadline);
         }));
         ctx.FastSetDataProperty("sandbox", sandboxNs);
 
@@ -229,7 +229,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         processNs.FastSetDataProperty("spawn", new ClrFunction(engine, "spawn", (_, args) =>
         {
             var exe = args.At(0).IsString() ? args.At(0).AsString() : "";
-            var argList = ExtractStringList(args.At(1));
+            var argList = ExtractStringList(args.At(1), scriptDeadline);
             var opts = args.At(2);
             string? cwd = null;
             int? timeoutMs = null;
@@ -264,7 +264,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
                 if (toVal.IsNumber()) timeoutMs = (int)toVal.AsNumber();
             }
 
-            var target = ExtractTarget(targetArg, host.Target);
+            var target = ExtractTarget(targetArg, host.Target, scriptDeadline);
             var session = host.ConnectMep(target, timeoutMs);
             return WrapMepSession(engine, session, scriptDeadline);
         }));
@@ -293,7 +293,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         actualObj.FastSetDataProperty("writeBytes", new ClrFunction(engine, "writeBytes", (_, args) =>
         {
             var relPath = args.At(0).IsString() ? args.At(0).AsString() : "";
-            var bytes = ExtractBytes(args.At(1));
+            var bytes = ExtractBytes(args.At(1), scriptDeadline);
             host.WriteActualBytes(relPath, bytes);
             return JsValue.Undefined;
         }));
@@ -331,7 +331,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         return obj;
     }
 
-    private static JsObject WrapSandbox(Engine engine, ConfinedSandbox sb)
+    private static JsObject WrapSandbox(Engine engine, ConfinedSandbox sb, CancellationToken scriptDeadline)
     {
         var obj = new JsObject(engine);
         obj.FastSetDataProperty("root", new JsString(sb.Root));
@@ -354,7 +354,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         obj.FastSetDataProperty("writeBytes", new ClrFunction(engine, "writeBytes", (_, args) =>
         {
             var rel = args.At(0).IsString() ? args.At(0).AsString() : "";
-            sb.WriteBytes(rel, ExtractBytes(args.At(1)));
+            sb.WriteBytes(rel, ExtractBytes(args.At(1), scriptDeadline));
             return JsValue.Undefined;
         }));
         obj.FastSetDataProperty("writeText", new ClrFunction(engine, "writeText", (_, args) =>
@@ -403,7 +403,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         }));
         obj.FastSetDataProperty("writeBytes", new ClrFunction(engine, "writeBytes", (_, args) =>
         {
-            proc.WriteBytes(ExtractBytes(args.At(0)));
+            proc.WriteBytes(ExtractBytes(args.At(0), scriptDeadline));
             return JsValue.Undefined;
         }));
         obj.FastSetDataProperty("readBytes", new ClrFunction(engine, "readBytes", (_, args) =>
@@ -482,7 +482,11 @@ public sealed class JintScriptEngine : IMckScriptEngine
         return raw >= int.MaxValue ? int.MaxValue : (int)raw;
     }
 
-    private static TargetIdentity ExtractTarget(JsValue arg, TargetIdentity fallback)
+    private const int DefaultMaxPayloadBytes = 16 * 1024 * 1024;
+    private const int DefaultMaxStringListItems = 4096;
+    private const int DefaultMaxStringListChars = 1024 * 1024;
+
+    private static TargetIdentity ExtractTarget(JsValue arg, TargetIdentity fallback, CancellationToken ct)
     {
         if (!arg.IsObject())
             return fallback;
@@ -495,43 +499,91 @@ public sealed class JintScriptEngine : IMckScriptEngine
         var nameVal = obj.Get("name");
         var name = nameVal.IsString() ? nameVal.AsString() : fallback.Name;
         var argsVal = obj.Get("args");
-        var args = argsVal.IsArray() ? ExtractStringList(argsVal) : fallback.ArgumentsList;
+        var args = argsVal.IsArray() ? ExtractStringList(argsVal, ct) : fallback.ArgumentsList;
         return TargetIdentity.Create(kind, name, path, args);
     }
 
-    private static IReadOnlyList<string> ExtractStringList(JsValue value)
+    private static IReadOnlyList<string> ExtractStringList(
+        JsValue value,
+        CancellationToken ct,
+        int maxItems = DefaultMaxStringListItems,
+        int maxTotalChars = DefaultMaxStringListChars)
     {
         if (!value.IsArray())
             return [];
 
         var arr = value.AsArray();
-        var result = new List<string>((int)arr.Length);
+        if (arr.Length > (uint)maxItems)
+            throw new MckSandboxRefusedException($"Argument list length ({arr.Length}) exceeds maximum limit ({maxItems}).");
+
+        var length = (int)arr.Length;
+        var result = new List<string>(length);
+        var totalChars = 0L;
         for (uint i = 0; i < arr.Length; i++)
         {
+            if (ct.IsCancellationRequested)
+                throw new MckDriverTimeoutException("Argument list conversion exceeded script deadline.");
+
             var item = arr.Get(i);
-            result.Add(item.IsString() ? item.AsString() : item.ToString());
+            var text = item.IsString() ? item.AsString() : item.ToString();
+            totalChars += text.Length;
+            if (totalChars > maxTotalChars)
+                throw new MckSandboxRefusedException($"Argument list exceeded maximum character budget ({maxTotalChars}).");
+            result.Add(text);
         }
         return result;
     }
 
-    private static byte[] ExtractBytes(JsValue value)
+    private static byte[] ExtractBytes(
+        JsValue value,
+        CancellationToken ct,
+        int maxBytes = DefaultMaxPayloadBytes)
     {
+        if (ct.IsCancellationRequested)
+            throw new MckDriverTimeoutException("Byte conversion exceeded script deadline.");
+
         if (value.IsUint8Array())
-            return value.AsUint8Array();
+        {
+            var raw = value.AsUint8Array();
+            if (raw.Length > maxBytes)
+                throw new MckSandboxRefusedException($"Byte payload length ({raw.Length}) exceeds maximum limit ({maxBytes} bytes).");
+            return raw;
+        }
 
         if (value.IsString())
-            return Encoding.UTF8.GetBytes(value.AsString());
+        {
+            var s = value.AsString();
+            if (s.Length > maxBytes || Encoding.UTF8.GetByteCount(s) > maxBytes)
+                throw new MckSandboxRefusedException($"String byte payload exceeds maximum limit ({maxBytes} bytes).");
+            return Encoding.UTF8.GetBytes(s);
+        }
 
         if (value.IsArray())
         {
             var arr = value.AsArray();
-            var bytes = new byte[arr.Length];
+            if (arr.Length > (uint)maxBytes)
+                throw new MckSandboxRefusedException($"Byte array length ({arr.Length}) exceeds maximum limit ({maxBytes} bytes).");
+
+            var bytes = new byte[(int)arr.Length];
             for (uint i = 0; i < arr.Length; i++)
-                bytes[i] = (byte)(int)arr.Get(i).AsNumber();
+            {
+                if ((i & 0xFFFu) == 0 && ct.IsCancellationRequested)
+                    throw new MckDriverTimeoutException("Byte array conversion exceeded script deadline.");
+
+                var elem = arr.Get(i);
+                if (!elem.IsNumber())
+                    throw new MckSandboxRefusedException($"Byte array element at index {i} must be a number.");
+
+                var num = elem.AsNumber();
+                if (!double.IsFinite(num))
+                    throw new MckSandboxRefusedException($"Byte array element at index {i} must be a finite number.");
+
+                bytes[i] = (byte)(int)num;
+            }
             return bytes;
         }
 
-        throw new ArgumentException("Expected Uint8Array, byte array, or string for bytes.");
+        throw new MckSandboxRefusedException("Expected Uint8Array, byte array, or string for bytes.");
     }
 
     private static JsValue JsonElementToJsValue(Engine engine, JsonElement element) =>
