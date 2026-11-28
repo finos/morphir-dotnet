@@ -590,7 +590,42 @@ ef bb bf 7b 7d
 
                 let toUtf8 (v: JsonValue) = Encoding.UTF8.GetBytes(Json.compact v)
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (toUtf8 motherV4) (toUtf8 motherV4ExpandedRef)) "IR v4 semantic equivalence"
-                Expect.isError (MckComparators.compareIrSemantic (Some "4") (toUtf8 motherV4) (toUtf8 motherV4DifferentBool)) "IR v4 semantic diff detected")
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (toUtf8 motherV4) (toUtf8 motherV4DifferentBool)) "IR v4 semantic diff detected"
+
+                // User-defined value named "attributes" MUST NOT be stripped during IR semantic comparison
+                let valuesObj =
+                    motherV4
+                    |> memberOf "distribution"
+                    |> Option.bind (memberOf "Library")
+                    |> Option.bind (memberOf "def")
+                    |> Option.bind (memberOf "modules")
+                    |> Option.bind (memberOf "main")
+                    |> Option.bind (memberOf "Public")
+                    |> Option.bind (memberOf "values")
+                    |> Option.defaultWith (fun () -> failtest "missing values map in motherV4")
+
+                let readyDef =
+                    valuesObj
+                    |> memberOf "ready"
+                    |> Option.defaultWith (fun () -> failtest "missing ready value in motherV4")
+
+                let valuesWithAttributesName =
+                    match valuesObj with
+                    | JsonValue.Object entries -> JsonValue.Object(entries @ [ "attributes", readyDef ])
+                    | _ -> failtest "expected values object"
+
+                let motherV4WithAttributesValue =
+                    motherV4
+                    |> replaceAt [ "distribution"; "Library"; "def"; "modules"; "main"; "Public"; "values" ] valuesWithAttributesName
+
+                Expect.isError
+                    (MckComparators.compareIrSemantic (Some "4") (toUtf8 motherV4WithAttributesValue) (toUtf8 motherV4))
+                    "omitting user-defined value named 'attributes' must fail"
+
+                // Exact lossless JSON number comparison (no Decimal rounding of tiny exponents)
+                Expect.isError (MckComparators.compareJson (Encoding.UTF8.GetBytes "1e-30") (Encoding.UTF8.GetBytes "0")) "1e-30 must not equal 0"
+                Expect.isOk (MckComparators.compareJson (Encoding.UTF8.GetBytes "1.50") (Encoding.UTF8.GetBytes "15e-1")) "1.50 equals 15e-1"
+                Expect.isOk (MckComparators.compareJson (Encoding.UTF8.GetBytes "0.0") (Encoding.UTF8.GetBytes "-0")) "0.0 equals -0")
 
             testCase "html renderer escapes script tags, stays offline, checks report digest, and refuses overwrites" (fun () ->
                 withSandbox (fun sb ->

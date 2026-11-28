@@ -683,13 +683,21 @@ internal sealed class StdioMepDriverSession(ManagedProcess process, int timeoutM
     public string Request(string method, string paramsJson)
     {
         ct.ThrowIfCancellationRequested();
+        var deadlineMs = Environment.TickCount64 + timeoutMs;
         var id = Interlocked.Increment(ref _nextId);
         var body = BuildJsonRpcRequest(id, method, paramsJson);
         process.WriteFrame(body);
 
         while (true)
         {
-            var reply = process.ReadFrame(timeoutMs)
+            var remainingMs = deadlineMs - Environment.TickCount64;
+            if (remainingMs <= 0)
+            {
+                process.KillTree();
+                throw new MckDriverTimeoutException($"MEP request '{method}' exceeded overall deadline of {timeoutMs} ms.");
+            }
+
+            var reply = process.ReadFrame((int)Math.Min(remainingMs, int.MaxValue))
                 ?? throw new IOException($"MEP target closed stdout before answering '{method}' (id={id}).");
 
             // Skip unsolicited server notifications while awaiting the matching response id.

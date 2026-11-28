@@ -6,6 +6,7 @@ open System
 open System.Collections.Generic
 open System.Globalization
 open System.IO
+open System.Numerics
 open System.Text
 open System.Text.Json
 open Morphir.Ion
@@ -106,6 +107,49 @@ module MckComparators =
         writer.Flush()
         Encoding.UTF8.GetString(ms.ToArray())
 
+    /// <summary>Losslessly normalizes a JSON number token to canonical (sign, significand, base-10 exponent) form.</summary>
+    let private canonicalJsonNumber (raw: string) : string =
+        let s = raw.Trim()
+        let isNeg, unsigned =
+            if s.StartsWith('-') then true, s.Substring 1
+            elif s.StartsWith('+') then false, s.Substring 1
+            else false, s
+
+        let expIdx = unsigned.IndexOfAny([| 'e'; 'E' |])
+        let mantissaPart, expVal =
+            if expIdx < 0 then
+                unsigned, BigInteger.Zero
+            else
+                let eText = unsigned.Substring(expIdx + 1)
+                let parsedExp =
+                    match BigInteger.TryParse(eText, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture) with
+                    | true, v -> v
+                    | false, _ -> BigInteger.Zero
+
+                unsigned.Substring(0, expIdx), parsedExp
+
+        let dotIdx = mantissaPart.IndexOf('.')
+        let intPart, fracPart =
+            if dotIdx < 0 then
+                mantissaPart, ""
+            else
+                mantissaPart.Substring(0, dotIdx), mantissaPart.Substring(dotIdx + 1)
+
+        let combinedDigits = (intPart + fracPart).TrimStart('0')
+
+        if String.IsNullOrEmpty combinedDigits then
+            "0"
+        else
+            let trimmedDigits = combinedDigits.TrimEnd('0')
+            let trailingZeros = BigInteger(combinedDigits.Length - trimmedDigits.Length)
+            let adjustedExp = expVal - BigInteger fracPart.Length + trailingZeros
+            let signPrefix = if isNeg then "-" else ""
+
+            if adjustedExp.IsZero then
+                $"{signPrefix}{trimmedDigits}"
+            else
+                $"{signPrefix}{trimmedDigits}e{adjustedExp.ToString(CultureInfo.InvariantCulture)}"
+
     let private jsonEqual (left: JsonElement) (right: JsonElement) : string option =
         let rec cmp (path: string) (l: JsonElement) (r: JsonElement) : string option =
             if l.ValueKind <> r.ValueKind then
@@ -152,15 +196,10 @@ module MckComparators =
                     let lRaw = l.GetRawText()
                     let rRaw = r.GetRawText()
 
-                    if lRaw = rRaw then
+                    if lRaw = rRaw || canonicalJsonNumber lRaw = canonicalJsonNumber rRaw then
                         None
                     else
-                        match
-                            Decimal.TryParse(lRaw, NumberStyles.Float, CultureInfo.InvariantCulture),
-                            Decimal.TryParse(rRaw, NumberStyles.Float, CultureInfo.InvariantCulture)
-                        with
-                        | (true, ld), (true, rd) when ld = rd -> None
-                        | _ -> Some $"at {path}: expected {lRaw}, found {rRaw}"
+                        Some $"at {path}: expected {lRaw}, found {rRaw}"
                 | _ ->
                     if l.GetRawText() = r.GetRawText() then
                         None
@@ -312,14 +351,8 @@ module MckComparators =
 
                 match unwrapped with
                 | JObject unwrappedMembers ->
-                    let filtered =
-                        if not isV3 then
-                            unwrappedMembers |> List.filter (fun (k, _) -> k <> "attributes")
-                        else
-                            unwrappedMembers
-
                     let normalized =
-                        filtered
+                        unwrappedMembers
                         |> List.map (fun (k, v) ->
                             let cv =
                                 match isV3, k, v with
