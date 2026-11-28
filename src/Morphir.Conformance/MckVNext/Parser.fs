@@ -61,24 +61,7 @@ module MckParser =
 
     /// <summary>Checks whether a case ID is a safe portable single directory segment (no separators, traversal, drive qualifiers, or reserved chars).</summary>
     [<CompiledName("IsSafeCaseId")>]
-    let isSafeCaseId (id: string) : bool =
-        not (String.IsNullOrWhiteSpace id)
-        && id <> "."
-        && id <> ".."
-        && not (Path.IsPathRooted id)
-        && not (id.EndsWith('.') || id.EndsWith(' '))
-        && (id
-            |> Seq.forall (fun ch ->
-                ch >= ' '
-                && ch <> '/'
-                && ch <> '\\'
-                && ch <> ':'
-                && ch <> '<'
-                && ch <> '>'
-                && ch <> '"'
-                && ch <> '|'
-                && ch <> '?'
-                && ch <> '*'))
+    let isSafeCaseId (id: string) : bool = CaseId.IsValid id
 
     /// <summary>Validates a relative logical or reference path: slash-separated, no traversal, no backslashes, no leading slash or drive qualifier.</summary>
     let validateRelativePath (raw: string) : Result<string, string> =
@@ -931,6 +914,10 @@ module MckParser =
                                         else
                                             trimmedRest.Substring(0, sep), trimmedRest.Substring(sep + 1).Trim()
 
+                                    match CaseId.Parse caseId with
+                                    | Error msg -> errors.Add(diag "mck.invalid_case_id" filePath lineNo msg)
+                                    | Ok _ -> ()
+
                                     let mc: MutableCase =
                                         {
                                             Id = caseId
@@ -997,17 +984,22 @@ module MckParser =
                                 else
                                     Some(String.Join("\n\n", mc.Descriptions))
 
-                            {
-                                Id = mc.Id
-                                Title = mc.Title
-                                Description = description
-                                Meta = combinedMeta
-                                Inputs = List.ofSeq mc.Inputs
-                                Expectations = List.ofSeq mc.Expectations
-                                InlineScript = mc.InlineScript
-                                SourceFile = filePath
-                                Line = mc.Line
-                            })
+                            let parsedCaseId =
+                                match CaseId.Parse mc.Id with
+                                | Ok id -> id
+                                | Error msg -> invalidOp msg
+
+                            MckCase(
+                                parsedCaseId,
+                                mc.Title,
+                                description,
+                                combinedMeta,
+                                List.ofSeq mc.Inputs,
+                                List.ofSeq mc.Expectations,
+                                mc.InlineScript,
+                                filePath,
+                                mc.Line
+                            ))
                         |> Seq.toList
 
                     let fileDesc =
@@ -1157,20 +1149,18 @@ module MckParser =
 
                     for file in parsedFiles do
                         for c in file.Cases do
-                            // Case ID safety (no path separators, traversal, drive qualifiers, or reserved filename chars)
-                            if not (isSafeCaseId c.Id) then
-                                errors.Add(diag "mck.invalid_case_id" file.Path c.Line $"Invalid case ID '{c.Id}': must be a safe portable directory name without path separators, drive qualifiers, or traversal segments.")
+                            let caseIdText = c.Id.Value
 
-                            match seenCases.TryGetValue c.Id with
+                            match seenCases.TryGetValue caseIdText with
                             | true, (firstFile, firstLine) ->
                                 errors.Add(
                                     diag
                                         "mck.duplicate_case_id"
                                         file.Path
                                         c.Line
-                                        $"Duplicate case ID '{c.Id}' (first defined at {firstFile}:{firstLine})."
+                                        $"Duplicate case ID '{caseIdText}' (first defined at {firstFile}:{firstLine})."
                                 )
-                            | false, _ -> seenCases[c.Id] <- (file.Path, c.Line)
+                            | false, _ -> seenCases[caseIdText] <- (file.Path, c.Line)
 
                             if List.isEmpty c.Meta.Requires then
                                 errors.Add(
@@ -1178,7 +1168,7 @@ module MckParser =
                                         "mck.missing_requires"
                                         file.Path
                                         c.Line
-                                        $"Case '{c.Id}' must declare at least one capability in 'requires'."
+                                        $"Case '{caseIdText}' must declare at least one capability in 'requires'."
                                 )
 
                             for cap in c.Meta.Requires do
@@ -1188,7 +1178,7 @@ module MckParser =
                                             "mck.unknown_capability"
                                             file.Path
                                             c.Line
-                                            $"Case '{c.Id}' requires unregistered capability '{cap.Value}'."
+                                            $"Case '{caseIdText}' requires unregistered capability '{cap.Value}'."
                                     )
 
                             for block in List.append c.Inputs c.Expectations do

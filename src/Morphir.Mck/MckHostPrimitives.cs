@@ -61,22 +61,23 @@ public sealed class MckCaseHost : IDisposable
         _case = mckCase;
         Target = target;
         _workDir = Path.GetFullPath(workDir);
-        if (!MckVNextApi.IsSafeCaseId(mckCase.Id))
-            throw new MckSandboxRefusedException($"Case ID '{mckCase.Id}' is not a safe portable directory name.");
+        var caseId = mckCase.Id.Value;
+        if (!MckVNextApi.IsSafeCaseId(caseId))
+            throw new MckSandboxRefusedException($"Case ID '{caseId}' is not a safe portable directory name.");
 
         var actualRoot = Path.GetFullPath(Path.Combine(_workDir, "actual"));
-        _actualCaseRoot = Path.GetFullPath(Path.Combine(actualRoot, mckCase.Id));
+        _actualCaseRoot = Path.GetFullPath(Path.Combine(actualRoot, caseId));
         var pathCmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         if (!IsConfined(actualRoot, _actualCaseRoot) || string.Equals(_actualCaseRoot, actualRoot, pathCmp))
-            throw new MckSandboxRefusedException($"Case ID '{mckCase.Id}' escapes actual/ directory.");
+            throw new MckSandboxRefusedException($"Case ID '{caseId}' escapes actual/ directory.");
         CheckNoSymlinkEscape(actualRoot, _actualCaseRoot, "MckCaseHost");
         if (Directory.Exists(_actualCaseRoot))
             Directory.Delete(_actualCaseRoot, recursive: true);
 
         var sandboxRootBase = Path.GetFullPath(Path.Combine(_workDir, ".sandbox"));
-        _sandboxContainerRoot = Path.GetFullPath(Path.Combine(sandboxRootBase, $"{mckCase.Id}-{Guid.NewGuid():N}"));
+        _sandboxContainerRoot = Path.GetFullPath(Path.Combine(sandboxRootBase, $"{caseId}-{Guid.NewGuid():N}"));
         if (!IsConfined(sandboxRootBase, _sandboxContainerRoot) || string.Equals(_sandboxContainerRoot, sandboxRootBase, pathCmp))
-            throw new MckSandboxRefusedException($"Case ID '{mckCase.Id}' escapes .sandbox/ directory.");
+            throw new MckSandboxRefusedException($"Case ID '{caseId}' escapes .sandbox/ directory.");
         _limits = limits;
         _ct = ct;
         Directory.CreateDirectory(_sandboxContainerRoot);
@@ -93,7 +94,7 @@ public sealed class MckCaseHost : IDisposable
         _scriptDeadlineCt = scriptDeadlineCt;
 
     public string? OutputDirRelative =>
-        _writtenActualRelativePaths.Count > 0 ? $"actual/{_case.Id}" : null;
+        _writtenActualRelativePaths.Count > 0 ? $"actual/{_case.Id.Value}" : null;
 
     // -------------------------------------------------------------------------
     // Primitive 1: ctx.kit (materializeInputs only; NEVER exposes #!expect)

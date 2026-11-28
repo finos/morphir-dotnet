@@ -381,7 +381,7 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
             if (!string.IsNullOrWhiteSpace(mckCase.InlineScriptOrNull))
             {
                 driverSource = mckCase.InlineScriptOrNull;
-                driverName = $"inline:{mckCase.Id}.js";
+                driverName = $"inline:{mckCase.Id.Value}.js";
             }
             else if (!string.IsNullOrWhiteSpace(mckCase.Meta.DriverOrNull))
             {
@@ -389,13 +389,13 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
                 if (resolved is null)
                 {
                     records.Add(ObservationRecord.Create(
-                        mckCase.Id,
+                        mckCase.Id.Value,
                         ObservationStatus.Error,
                         outputPath: null,
                         outputDir: null,
                         diagnostics: [],
                         events: [],
-                        errorMessage: $"Driver script '{mckCase.Meta.DriverOrNull}' not found for case '{mckCase.Id}'."));
+                        errorMessage: $"Driver script '{mckCase.Meta.DriverOrNull}' not found for case '{mckCase.Id.Value}'."));
                     continue;
                 }
                 driverSource = await File.ReadAllTextAsync(resolved, ct).ConfigureAwait(false);
@@ -404,17 +404,17 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
             else
             {
                 records.Add(ObservationRecord.Create(
-                    mckCase.Id,
+                    mckCase.Id.Value,
                     ObservationStatus.Error,
                     outputPath: null,
                     outputDir: null,
                     diagnostics: [],
                     events: [],
-                    errorMessage: $"Case '{mckCase.Id}' declares neither 'driver' nor '#!script'."));
+                    errorMessage: $"Case '{mckCase.Id.Value}' declares neither 'driver' nor '#!script'."));
                 continue;
             }
 
-            _stderr.WriteLine($"mck run: executing {mckCase.Id} ({driverName})");
+            _stderr.WriteLine($"mck run: executing {mckCase.Id.Value} ({driverName})");
             using var host = new MckCaseHost(kit, mckCase, target, workDir, limits, ct);
             var record = _engine.ExecuteCase(driverSource, driverName, host, ct);
             records.Add(record);

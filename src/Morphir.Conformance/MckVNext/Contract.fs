@@ -4,6 +4,7 @@ namespace Morphir.Conformance.MckVNext
 
 open System
 open System.Collections.Generic
+open System.IO
 open System.Runtime.InteropServices
 open System.Diagnostics.CodeAnalysis
 open System.Text.RegularExpressions
@@ -145,6 +146,101 @@ type CapabilityId =
             | null -> 1
             | :? CapabilityId as that -> StringComparer.Ordinal.Compare(this.Value, that.Value)
             | _ -> invalidArg (nameof other) "Expected a CapabilityId."
+
+/// <summary>A validated portable case identifier safe for use as a single directory segment across platforms.</summary>
+[<CustomEquality; CustomComparison>]
+type CaseId =
+    private
+    | CaseId of string
+
+    /// <summary>Raw case identifier text.</summary>
+    member this.Value =
+        let (CaseId raw) = this
+        raw
+
+    /// <summary>Checks whether <paramref name="raw"/> is a safe portable single directory segment.</summary>
+    static member IsValid(raw: string | null) : bool =
+        match raw with
+        | null -> false
+        | id ->
+            not (String.IsNullOrWhiteSpace id)
+            && id <> "."
+            && id <> ".."
+            && not (Path.IsPathRooted id)
+            && not (id.EndsWith('.') || id.EndsWith(' '))
+            && (id
+                |> Seq.forall (fun ch ->
+                    ch >= ' '
+                    && ch <> '/'
+                    && ch <> '\\'
+                    && ch <> ':'
+                    && ch <> '<'
+                    && ch <> '>'
+                    && ch <> '"'
+                    && ch <> '|'
+                    && ch <> '?'
+                    && ch <> '*'))
+
+    /// <summary>Parses a case identifier, rejecting path separators, traversal segments, drive qualifiers, and unsafe filename characters.</summary>
+    static member Parse(raw: string | null) : Result<CaseId, string> =
+        match raw with
+        | null -> Error "Case ID cannot be null."
+        | text when CaseId.IsValid text -> Ok(CaseId text)
+        | text ->
+            Error
+                $"Invalid case ID '{text}': must be a safe portable directory name without path separators, drive qualifiers, or traversal segments."
+
+    /// <summary>For C# callers: tries to parse a portable case identifier.</summary>
+    static member TryParse
+        (
+            raw: string | null,
+            [<Out; MaybeNullWhen(false)>] result: byref<CaseId>,
+            [<Out; MaybeNullWhen(true)>] error: byref<string>
+        ) : bool =
+        match CaseId.Parse raw with
+        | Ok id ->
+            result <- id
+            error <- Unchecked.defaultof<string>
+            true
+        | Error message ->
+            result <- Unchecked.defaultof<CaseId>
+            error <- message
+            false
+
+    /// <summary>Creates a case identifier from a known-valid literal, throwing on invalid syntax.</summary>
+    static member Create(literal: string) : CaseId =
+        match CaseId.Parse literal with
+        | Ok id -> id
+        | Error message -> invalidArg (nameof literal) message
+
+    override this.ToString() = this.Value
+
+    override this.Equals(other: obj | null) =
+        match other with
+        | :? CaseId as that -> String.Equals(this.Value, that.Value, StringComparison.Ordinal)
+        | _ -> false
+
+    override this.GetHashCode() =
+        StringComparer.Ordinal.GetHashCode this.Value
+
+    interface IEquatable<CaseId> with
+        member this.Equals(other: CaseId | null) =
+            match other with
+            | null -> false
+            | that -> String.Equals(this.Value, that.Value, StringComparison.Ordinal)
+
+    interface IComparable<CaseId> with
+        member this.CompareTo(other: CaseId | null) =
+            match other with
+            | null -> 1
+            | that -> StringComparer.Ordinal.Compare(this.Value, that.Value)
+
+    interface IComparable with
+        member this.CompareTo(other: obj | null) =
+            match other with
+            | null -> 1
+            | :? CaseId as that -> StringComparer.Ordinal.Compare(this.Value, that.Value)
+            | _ -> invalidArg (nameof other) "Expected a CaseId."
 
 /// <summary>A registered capability entry from <c>capabilities.toml</c>.</summary>
 type CapabilityEntry =
@@ -394,30 +490,58 @@ type CaseMeta =
 
     override this.ToString() = $"meta(requires={this.Requires.Length})"
 
-/// <summary>One compatibility case parsed from a <c>.mck</c> file.</summary>
-type MckCase =
-    {
-        Id: string
-        Title: string
-        Description: string option
-        Meta: CaseMeta
-        Inputs: PayloadBlock list
-        Expectations: PayloadBlock list
-        InlineScript: string option
-        SourceFile: string
-        Line: int
-    }
+/// <summary>One validated compatibility case parsed from a <c>.mck</c> file.</summary>
+/// <remarks>Constructed solely through the kit parser so portable case-ID and block invariants always hold.</remarks>
+[<Sealed>]
+type MckCase internal
+    (
+        id: CaseId,
+        title: string,
+        description: string option,
+        meta: CaseMeta,
+        inputs: PayloadBlock list,
+        expectations: PayloadBlock list,
+        inlineScript: string option,
+        sourceFile: string,
+        line: int
+    ) =
+    /// <summary>Validated portable case identifier.</summary>
+    member _.Id: CaseId = id
+
+    /// <summary>Human-readable case title.</summary>
+    member _.Title: string = title
+
+    /// <summary>Optional Markdown prose description.</summary>
+    member _.Description: string option = description
+
+    /// <summary>Merged case metadata.</summary>
+    member _.Meta: CaseMeta = meta
+
+    /// <summary>Input payload blocks.</summary>
+    member _.Inputs: PayloadBlock list = inputs
+
+    /// <summary>Expectation payload blocks.</summary>
+    member _.Expectations: PayloadBlock list = expectations
+
+    /// <summary>Optional inline driver script.</summary>
+    member _.InlineScript: string option = inlineScript
+
+    /// <summary>Relative path of the defining <c>.mck</c> file.</summary>
+    member _.SourceFile: string = sourceFile
+
+    /// <summary>1-based line number of the <c>#!case</c> directive.</summary>
+    member _.Line: int = line
 
     /// <summary>For C# callers: prose description, or null.</summary>
-    member this.DescriptionOrNull: string | null = Option.toObj this.Description
+    member _.DescriptionOrNull: string | null = Option.toObj description
 
     /// <summary>For C# callers: input payload blocks.</summary>
-    member this.InputsList: IReadOnlyList<PayloadBlock> = List.toArray this.Inputs :> IReadOnlyList<PayloadBlock>
+    member _.InputsList: IReadOnlyList<PayloadBlock> = List.toArray inputs :> IReadOnlyList<PayloadBlock>
 
     /// <summary>For C# callers: inline script body, or null.</summary>
-    member this.InlineScriptOrNull: string | null = Option.toObj this.InlineScript
+    member _.InlineScriptOrNull: string | null = Option.toObj inlineScript
 
-    override this.ToString() = $"{this.Id}: {this.Title}"
+    override _.ToString() = $"{id.Value}: {title}"
 
 /// <summary>One parsed <c>.mck</c> file.</summary>
 type MckFile =

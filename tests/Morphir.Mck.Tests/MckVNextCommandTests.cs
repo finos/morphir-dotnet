@@ -498,20 +498,61 @@ public sealed class MckVNextCommandTests
     }
 
     [Test]
-    public async Task MckCaseHostRefusesDriveQualifiedCaseIdBeforeFilesystemAccess()
+    public void CaseIdAndMckCaseEnforcePortableBoundaryInvariants()
     {
-        await using var sb = TestSandbox.Create("mck-vnext-badid-");
-        var kitDir = sb.PathOf("kit");
-        Directory.CreateDirectory(kitDir);
-        File.WriteAllText(Path.Combine(kitDir, "ok.mck"), MckKitMother.CliCompileCase("valid-1", "Valid case", expectContent: "a"));
+        CaseId.TryParse("C:", out _, out _).Should().BeFalse();
+        CaseId.TryParse("C:foo", out _, out _).Should().BeFalse();
+        CaseId.TryParse("../escape", out _, out _).Should().BeFalse();
+        CaseId.TryParse(".", out _, out _).Should().BeFalse();
+        CaseId.TryParse("nested/id", out _, out _).Should().BeFalse();
 
-        MckVNextApi.TryLoadAndCheckKit(kitDir, null, out var kit, out _).Should().BeTrue();
-        var valid = kit!.AllCasesList[0];
-        var driveCase = new MckCase("C:", valid.Title, valid.Description, valid.Meta, valid.Inputs, valid.Expectations, valid.InlineScript, valid.SourceFile, valid.Line);
+        CaseId.TryParse("values-0002", out var valid, out var err).Should().BeTrue();
+        err.Should().BeNull();
+        valid!.Value.Should().Be("values-0002");
+
+        typeof(MckCase).GetConstructors().Should().BeEmpty("MckCase must only be constructed through the validated kit parser");
+    }
+
+    [Test]
+    public async Task HostileCyclicAndOversizedPayloadsRejectedByDriverHost()
+    {
+        await using var sb = TestSandbox.Create("mck-vnext-cycle-");
+        var kitPath = sb.PathOf("cycle.mck");
+        File.WriteAllText(kitPath, MckKitMother.CliCompileCase("cycle-1", "Cyclic observe payload"));
+
+        MckVNextApi.TryLoadAndCheckKit(kitPath, null, out var kit, out _).Should().BeTrue();
         var target = TargetIdentity.Create(TargetKind.Executable, "dummy", Dotnet, []);
+        var engine = new JintScriptEngine();
 
-        Action act = () => _ = new MckCaseHost(kit, driveCase, target, sb.PathOf("work"), new MckDriverLimits(), CancellationToken.None);
-        act.Should().Throw<MckSandboxRefusedException>();
+        using (var hostCycle = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-cycle"), new MckDriverLimits(), CancellationToken.None))
+        {
+            var cyclicScript = """
+                export function run(ctx) {
+                    const x = {};
+                    x.a = x;
+                    x.b = x;
+                    ctx.observe("cycle", x);
+                }
+                """;
+            var rec = engine.ExecuteCase(cyclicScript, "cycle.js", hostCycle, CancellationToken.None);
+            rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"cyclic object must be refused, got {rec.Status}: {rec.ErrorMessage}");
+            rec.ErrorMessage!.Value.Should().Contain("cyclic");
+        }
+
+        using (var hostDag = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-dag"), new MckDriverLimits(), CancellationToken.None))
+        {
+            var dagScript = """
+                export function run(ctx) {
+                    let x = { v: 1 };
+                    for (let i = 0; i < 30; i++) {
+                        x = { a: x, b: x };
+                    }
+                    ctx.observe("dag", x);
+                }
+                """;
+            var rec = engine.ExecuteCase(dagScript, "dag.js", hostDag, CancellationToken.None);
+            rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"exponential DAG must hit serialization budget, got {rec.Status}: {rec.ErrorMessage}");
+        }
     }
 
     [Test]

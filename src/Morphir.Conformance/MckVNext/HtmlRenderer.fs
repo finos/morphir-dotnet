@@ -287,7 +287,7 @@ th { background: var(--code-bg); }
                     sb.Append($"<tr><td><code>{esc capKey}</code></td><td>") |> ignore
                     let links =
                         capIndex[capKey]
-                        |> Seq.map (fun c -> $"<a href=\"#case-{esc (slug c.Id)}\"><code>{esc c.Id}</code></a>")
+                        |> Seq.map (fun c -> $"<a href=\"#case-{esc (slug c.Id.Value)}\"><code>{esc c.Id.Value}</code></a>")
                         |> fun xs -> String.Join(", ", xs)
 
                     sb.Append(links) |> ignore
@@ -309,9 +309,9 @@ th { background: var(--code-bg); }
                 | None -> ()
 
                 for c in file.Cases do
-                    sb.Append($"<article class=\"case-card\" id=\"case-{esc (slug c.Id)}\">\n") |> ignore
+                    sb.Append($"<article class=\"case-card\" id=\"case-{esc (slug c.Id.Value)}\">\n") |> ignore
                     sb.Append("<div class=\"case-header\"><h3><code>") |> ignore
-                    sb.Append(esc c.Id) |> ignore
+                    sb.Append(esc c.Id.Value) |> ignore
                     sb.Append("</code>") |> ignore
 
                     if not (String.IsNullOrWhiteSpace c.Title) then
@@ -319,7 +319,7 @@ th { background: var(--code-bg); }
 
                     sb.Append("</h3><div>") |> ignore
 
-                    match resultsById.TryGetValue c.Id with
+                    match resultsById.TryGetValue c.Id.Value with
                     | true, res ->
                         sb.Append($"<span class=\"badge badge-{esc res.Verdict.WireValue}\">{esc res.Verdict.WireValue}</span>") |> ignore
                     | false, _ -> ()
@@ -372,7 +372,7 @@ th { background: var(--code-bg); }
                     appendPayloadSection sb kit.KitRoot "Expectations (#!expect)" c.Expectations
 
                     // Report overlay details for this case
-                    match resultsById.TryGetValue c.Id with
+                    match resultsById.TryGetValue c.Id.Value with
                     | true, res ->
                         match res.Message with
                         | Some msg ->

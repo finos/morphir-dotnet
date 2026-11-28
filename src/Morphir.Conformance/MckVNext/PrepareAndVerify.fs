@@ -513,6 +513,12 @@ module MckComparators =
                                     | false, "DocumentLiteral", _ ->
                                         // Stop IR-specific rewrites at DocumentLiteral data boundaries.
                                         canonicalJsonOnly v
+                                    | false, "attributes", JObject attrFields when
+                                        attrFields
+                                        |> List.forall (fun (ak, _) -> ak = "source" || ak = "constraints" || ak = "extensions")
+                                        ->
+                                        // Stop IR-specific rewrites at v4 node attribute payloads (source/constraints/extensions).
+                                        canonicalJsonOnly v
                                     | true, "distribution", JArray [ JString tag; pkgName; JArray deps; pkgBody ] when
                                         (String.Equals(tag, "Library", StringComparison.OrdinalIgnoreCase)
                                          || String.Equals(tag, "Specs", StringComparison.OrdinalIgnoreCase))
@@ -1145,13 +1151,13 @@ module MckWorkspace =
                     for inp in c.Inputs do
                         if err.IsNone then
                             match MckParser.materializePayloadBytes kit.KitRoot inp with
-                            | Error msg -> err <- Some $"Case '{c.Id}' input '{inp.Path}': {msg}"
+                            | Error msg -> err <- Some $"Case '{c.Id.Value}' input '{inp.Path}': {msg}"
                             | Ok bytes ->
-                                let relMat = $"in/{c.Id}/{inp.Path}"
+                                let relMat = $"in/{c.Id.Value}/{inp.Path}"
                                 let fullMat = Path.GetFullPath(Path.Combine(fullOut, relMat.Replace('/', Path.DirectorySeparatorChar)))
 
                                 if not (MckParser.isPathConfined inRoot fullMat) then
-                                    err <- Some $"Case '{c.Id}' input '{inp.Path}' escapes workspace in/ directory."
+                                    err <- Some $"Case '{c.Id.Value}' input '{inp.Path}' escapes workspace in/ directory."
                                 else
                                     match Path.GetDirectoryName fullMat with
                                     | null -> ()
@@ -1169,7 +1175,7 @@ module MckWorkspace =
                     if err.IsNone then
                         preparedCases.Add
                             {
-                                CaseId = c.Id
+                                CaseId = c.Id.Value
                                 Title = c.Title
                                 Requires = c.Meta.Requires
                                 Operation = c.Meta.Operation
@@ -1276,7 +1282,7 @@ module MckWorkspace =
                                         resolveConfinedActualPath workDir outPath
                                         |> Result.map (fun full -> if File.Exists full then Some(File.ReadAllBytes full) else None)
                                     | _ ->
-                                        let fallback = $"actual/{caseItem.Id}/{exp.Path}"
+                                        let fallback = $"actual/{caseItem.Id.Value}/{exp.Path}"
 
                                         resolveConfinedActualPath workDir fallback
                                         |> Result.map (fun full -> if File.Exists full then Some(File.ReadAllBytes full) else None)
@@ -1385,15 +1391,16 @@ module MckWorkspace =
 
                         for c in kit.AllCases do
                             let isRequired = CapabilityResolution.isCaseRequired obs.Claims c.Meta.Requires
+                            let caseIdText = c.Id.Value
 
-                            match isRequired, byCaseId.TryGetValue c.Id with
+                            match isRequired, byCaseId.TryGetValue caseIdText with
                             | true, (false, _) ->
                                 results.Add
                                     {
-                                        CaseId = c.Id
+                                        CaseId = caseIdText
                                         Requires = c.Meta.Requires
                                         Verdict = CaseVerdict.Fail
-                                        Message = Some $"Missing required observation for case '{c.Id}'."
+                                        Message = Some $"Missing required observation for case '{caseIdText}'."
                                         Diff = None
                                         Diagnostics = []
                                     }
@@ -1402,7 +1409,7 @@ module MckWorkspace =
                                 | Ok() ->
                                     results.Add
                                         {
-                                            CaseId = c.Id
+                                            CaseId = caseIdText
                                             Requires = c.Meta.Requires
                                             Verdict = CaseVerdict.Pass
                                             Message = None
@@ -1419,7 +1426,7 @@ module MckWorkspace =
 
                                     results.Add
                                         {
-                                            CaseId = c.Id
+                                            CaseId = caseIdText
                                             Requires = c.Meta.Requires
                                             Verdict = verdict
                                             Message = Some msg
@@ -1431,17 +1438,17 @@ module MckWorkspace =
                                 | Ok() ->
                                     results.Add
                                         {
-                                            CaseId = c.Id
+                                            CaseId = caseIdText
                                             Requires = c.Meta.Requires
                                             Verdict = CaseVerdict.UnderClaim
-                                            Message = Some $"Unclaimed case '{c.Id}' passed; claim exclusion may be stale."
+                                            Message = Some $"Unclaimed case '{caseIdText}' passed; claim exclusion may be stale."
                                             Diff = None
                                             Diagnostics = record.Diagnostics
                                         }
                                 | Error _ ->
                                     results.Add
                                         {
-                                            CaseId = c.Id
+                                            CaseId = caseIdText
                                             Requires = c.Meta.Requires
                                             Verdict = CaseVerdict.NotClaimed
                                             Message = None
@@ -1451,7 +1458,7 @@ module MckWorkspace =
                             | false, _ ->
                                 results.Add
                                     {
-                                        CaseId = c.Id
+                                        CaseId = caseIdText
                                         Requires = c.Meta.Requires
                                         Verdict = CaseVerdict.NotClaimed
                                         Message = None

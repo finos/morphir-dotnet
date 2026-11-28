@@ -40,7 +40,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
                 .LimitRecursion(limits.MaxRecursionDepth)
                 .CancellationToken(timeoutCts.Token));
 
-            var ctx = BuildContextObject(engine, host);
+            var ctx = BuildContextObject(engine, host, timeoutCts.Token);
 
             // Support both ES module (`export function run(ctx) { ... }`) and classic script (`function run(ctx) { ... }`).
             if (LooksLikeEsModule(driverSource))
@@ -62,7 +62,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
             }
 
             return ObservationRecord.Create(
-                host.Case.Id,
+                host.Case.Id.Value,
                 ObservationStatus.Ok,
                 outputPath: null,
                 outputDir: host.OutputDirRelative,
@@ -73,7 +73,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         catch (MckSandboxRefusedException ex)
         {
             return ObservationRecord.Create(
-                host.Case.Id,
+                host.Case.Id.Value,
                 ObservationStatus.SandboxRefused,
                 outputPath: null,
                 outputDir: host.OutputDirRelative,
@@ -84,7 +84,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         catch (MckDriverTimeoutException ex)
         {
             return ObservationRecord.Create(
-                host.Case.Id,
+                host.Case.Id.Value,
                 ObservationStatus.Timeout,
                 outputPath: null,
                 outputDir: host.OutputDirRelative,
@@ -92,10 +92,10 @@ public sealed class JintScriptEngine : IMckScriptEngine
                 events: host.Events,
                 errorMessage: ex.Message);
         }
-        catch (Exception ex) when (ex is StatementsCountOverflowException or TimeoutException or ExecutionCanceledException)
+        catch (Exception ex) when (ex is StatementsCountOverflowException or TimeoutException or ExecutionCanceledException or OperationCanceledException)
         {
             return ObservationRecord.Create(
-                host.Case.Id,
+                host.Case.Id.Value,
                 ObservationStatus.Timeout,
                 outputPath: null,
                 outputDir: host.OutputDirRelative,
@@ -106,7 +106,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         catch (Exception ex) when (ex is MemoryLimitExceededException or RecursionDepthOverflowException)
         {
             return ObservationRecord.Create(
-                host.Case.Id,
+                host.Case.Id.Value,
                 ObservationStatus.Timeout,
                 outputPath: null,
                 outputDir: host.OutputDirRelative,
@@ -120,7 +120,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
             if (jsEx.InnerException is MckSandboxRefusedException sbEx)
             {
                 return ObservationRecord.Create(
-                    host.Case.Id,
+                    host.Case.Id.Value,
                     ObservationStatus.SandboxRefused,
                     outputPath: null,
                     outputDir: host.OutputDirRelative,
@@ -132,7 +132,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
             if (jsEx.InnerException is MckDriverTimeoutException toEx)
             {
                 return ObservationRecord.Create(
-                    host.Case.Id,
+                    host.Case.Id.Value,
                     ObservationStatus.Timeout,
                     outputPath: null,
                     outputDir: host.OutputDirRelative,
@@ -142,7 +142,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
             }
 
             return ObservationRecord.Create(
-                host.Case.Id,
+                host.Case.Id.Value,
                 ObservationStatus.Error,
                 outputPath: null,
                 outputDir: host.OutputDirRelative,
@@ -153,7 +153,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         catch (Exception ex)
         {
             return ObservationRecord.Create(
-                host.Case.Id,
+                host.Case.Id.Value,
                 ObservationStatus.Error,
                 outputPath: null,
                 outputDir: host.OutputDirRelative,
@@ -175,7 +175,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         return false;
     }
 
-    private static JsObject BuildContextObject(Engine engine, MckCaseHost host)
+    private static JsObject BuildContextObject(Engine engine, MckCaseHost host, CancellationToken scriptDeadline)
     {
         var ctx = new JsObject(engine);
 
@@ -193,7 +193,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
 
         // 1b. ctx.kit (materializeInputs only; zero #!expect access)
         var kitObj = new JsObject(engine);
-        kitObj.FastSetDataProperty("caseId", JsValue.FromObject(engine, host.Case.Id));
+        kitObj.FastSetDataProperty("caseId", JsValue.FromObject(engine, host.Case.Id.Value));
         kitObj.FastSetDataProperty("title", JsValue.FromObject(engine, host.Case.Title));
         kitObj.FastSetDataProperty("materializeInputs", new ClrFunction(engine, "materializeInputs", (_, args) =>
         {
@@ -247,7 +247,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
             }
 
             var proc = host.SpawnProcess(exe, argList, cwd, timeoutMs, maxStderrBytes);
-            return WrapProcess(engine, proc);
+            return WrapProcess(engine, proc, scriptDeadline);
         }));
         ctx.FastSetDataProperty("process", processNs);
 
@@ -266,7 +266,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
 
             var target = ExtractTarget(targetArg, host.Target);
             var session = host.ConnectMep(target, timeoutMs);
-            return WrapMepSession(engine, session);
+            return WrapMepSession(engine, session, scriptDeadline);
         }));
         ctx.FastSetDataProperty("mep", mepNs);
 
@@ -284,7 +284,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         {
             var name = args.At(0).IsString() ? args.At(0).AsString() : "";
             var payload = args.At(1);
-            var json = SerializeJsValueToJson(payload);
+            var json = SerializeJsValueToJson(payload, scriptDeadline);
             host.Observe(name, json);
             return JsValue.Undefined;
         }));
@@ -372,7 +372,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         return obj;
     }
 
-    private static JsObject WrapProcess(Engine engine, ManagedProcess proc)
+    private static JsObject WrapProcess(Engine engine, ManagedProcess proc, CancellationToken scriptDeadline)
     {
         var obj = new JsObject(engine);
         obj.FastSetDataProperty("writeLine", new ClrFunction(engine, "writeLine", (_, args) =>
@@ -391,7 +391,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
             var payload = args.At(0);
             var bytes = payload.IsString()
                 ? Encoding.UTF8.GetBytes(payload.AsString())
-                : Encoding.UTF8.GetBytes(SerializeJsValueToJson(payload));
+                : Encoding.UTF8.GetBytes(SerializeJsValueToJson(payload, scriptDeadline));
             proc.WriteFrame(bytes);
             return JsValue.Undefined;
         }));
@@ -430,13 +430,13 @@ public sealed class JintScriptEngine : IMckScriptEngine
         return obj;
     }
 
-    private static JsObject WrapMepSession(Engine engine, IMckMepSession session)
+    private static JsObject WrapMepSession(Engine engine, IMckMepSession session, CancellationToken scriptDeadline)
     {
         var obj = new JsObject(engine);
         obj.FastSetDataProperty("request", new ClrFunction(engine, "request", (_, args) =>
         {
             var method = args.At(0).IsString() ? args.At(0).AsString() : "";
-            var paramsJson = args.Length > 1 && !args.At(1).IsUndefined() ? SerializeJsValueToJson(args.At(1)) : "{}";
+            var paramsJson = args.Length > 1 && !args.At(1).IsUndefined() ? SerializeJsValueToJson(args.At(1), scriptDeadline) : "{}";
             var responseJson = session.Request(method, paramsJson);
             using var doc = JsonDocument.Parse(responseJson);
             return JsonElementToJsValue(engine, doc.RootElement);
@@ -444,7 +444,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
         obj.FastSetDataProperty("notify", new ClrFunction(engine, "notify", (_, args) =>
         {
             var method = args.At(0).IsString() ? args.At(0).AsString() : "";
-            var paramsJson = args.Length > 1 && !args.At(1).IsUndefined() ? SerializeJsValueToJson(args.At(1)) : "{}";
+            var paramsJson = args.Length > 1 && !args.At(1).IsUndefined() ? SerializeJsValueToJson(args.At(1), scriptDeadline) : "{}";
             session.Notify(method, paramsJson);
             return JsValue.Undefined;
         }));
@@ -564,22 +564,50 @@ public sealed class JintScriptEngine : IMckScriptEngine
         return obj;
     }
 
-    internal static string SerializeJsValueToJson(JsValue value)
+    private const int DefaultMaxSerializedBytes = 1024 * 1024;
+    private const int DefaultMaxSerializedNodes = 16_384;
+
+    private sealed class SerializationBudget(MemoryStream buffer, CancellationToken ct, int maxBytes, int maxNodes)
+    {
+        public readonly HashSet<object> ActiveAncestors = new(ReferenceEqualityComparer.Instance);
+        private int _visitedNodes;
+
+        public void CheckStep(Utf8JsonWriter writer, long additionalBytes = 0)
+        {
+            if (ct.IsCancellationRequested)
+                throw new MckDriverTimeoutException("Driver serialization exceeded script deadline.");
+
+            if (++_visitedNodes > maxNodes)
+                throw new MckSandboxRefusedException($"Serialized payload exceeded maximum node limit ({maxNodes}).");
+
+            var projected = buffer.Length + writer.BytesPending + additionalBytes;
+            if (projected > maxBytes)
+                throw new MckSandboxRefusedException($"Serialized payload exceeded maximum size limit ({maxBytes} bytes).");
+        }
+    }
+
+    internal static string SerializeJsValueToJson(
+        JsValue value,
+        CancellationToken ct = default,
+        int maxBytes = DefaultMaxSerializedBytes,
+        int maxNodes = DefaultMaxSerializedNodes)
     {
         using var ms = new MemoryStream();
         using var writer = new Utf8JsonWriter(ms);
-        WriteJsValue(writer, value, depth: 0);
+        var budget = new SerializationBudget(ms, ct, maxBytes, maxNodes);
+        WriteJsValue(writer, value, depth: 0, budget);
         writer.Flush();
+        if (ms.Length > maxBytes)
+            throw new MckSandboxRefusedException($"Serialized payload exceeded maximum size limit ({maxBytes} bytes).");
         return Encoding.UTF8.GetString(ms.ToArray());
     }
 
-    private static void WriteJsValue(Utf8JsonWriter writer, JsValue value, int depth)
+    private static void WriteJsValue(Utf8JsonWriter writer, JsValue value, int depth, SerializationBudget budget)
     {
+        budget.CheckStep(writer);
+
         if (depth > 64)
-        {
-            writer.WriteNullValue();
-            return;
-        }
+            throw new MckSandboxRefusedException("Serialized payload exceeded maximum nesting depth (64).");
 
         if (value.IsNull() || value.IsUndefined())
         {
@@ -599,39 +627,65 @@ public sealed class JintScriptEngine : IMckScriptEngine
         }
         else if (value.IsString())
         {
-            writer.WriteStringValue(value.AsString());
+            var s = value.AsString();
+            budget.CheckStep(writer, Encoding.UTF8.GetByteCount(s) + 2);
+            writer.WriteStringValue(s);
         }
         else if (value.IsUint8Array())
         {
-            writer.WriteStringValue(Convert.ToBase64String(value.AsUint8Array()));
+            var raw = value.AsUint8Array();
+            var base64Bytes = ((long)raw.Length + 2L) / 3L * 4L + 2L;
+            budget.CheckStep(writer, base64Bytes);
+            writer.WriteStringValue(Convert.ToBase64String(raw));
         }
         else if (value.IsArray())
         {
             var arr = value.AsArray();
-            writer.WriteStartArray();
-            for (uint i = 0; i < arr.Length; i++)
-                WriteJsValue(writer, arr.Get(i), depth + 1);
-            writer.WriteEndArray();
+            if (!budget.ActiveAncestors.Add(arr))
+                throw new MckSandboxRefusedException("Cannot serialize cyclic JavaScript array.");
+            try
+            {
+                writer.WriteStartArray();
+                for (uint i = 0; i < arr.Length; i++)
+                    WriteJsValue(writer, arr.Get(i), depth + 1, budget);
+                writer.WriteEndArray();
+            }
+            finally
+            {
+                budget.ActiveAncestors.Remove(arr);
+            }
         }
         else if (value.IsObject())
         {
             var obj = value.AsObject();
-            writer.WriteStartObject();
-            foreach (var key in obj.GetOwnPropertyKeys(Jint.Runtime.Types.String))
+            if (!budget.ActiveAncestors.Add(obj))
+                throw new MckSandboxRefusedException("Cannot serialize cyclic JavaScript object.");
+            try
             {
-                var propName = key.AsString();
-                var propVal = obj.Get(propName);
-                if (!propVal.IsUndefined())
+                writer.WriteStartObject();
+                foreach (var key in obj.GetOwnPropertyKeys(Jint.Runtime.Types.String))
                 {
-                    writer.WritePropertyName(propName);
-                    WriteJsValue(writer, propVal, depth + 1);
+                    var propName = key.AsString();
+                    var propVal = obj.Get(propName);
+                    if (!propVal.IsUndefined())
+                    {
+                        budget.CheckStep(writer, Encoding.UTF8.GetByteCount(propName) + 4);
+                        writer.WritePropertyName(propName);
+                        WriteJsValue(writer, propVal, depth + 1, budget);
+                    }
                 }
+                writer.WriteEndObject();
             }
-            writer.WriteEndObject();
+            finally
+            {
+                budget.ActiveAncestors.Remove(obj);
+            }
         }
         else
         {
-            writer.WriteStringValue(value.ToString());
+            var text = value.ToString();
+            budget.CheckStep(writer, Encoding.UTF8.GetByteCount(text) + 2);
+            writer.WriteStringValue(text);
         }
     }
 }

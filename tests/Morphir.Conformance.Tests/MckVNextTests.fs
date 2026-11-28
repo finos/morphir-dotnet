@@ -106,6 +106,72 @@ module private V4IrNodeMother =
     let taggedVariableTuple (name: string) =
         toUtf8 (obj [ "Tuple", arr [ str name ] ])
 
+    let bareNumber (raw: string) =
+        toUtf8 (JsonValue.Number raw)
+
+    let v3FloatLiteral (raw: string) =
+        toUtf8 (arr [ str "FloatLiteral"; JsonValue.Number raw ])
+
+    let canonicalName (raw: string) =
+        toUtf8 (str raw)
+
+    let legacyName (words: string list) =
+        toUtf8 (arr (words |> List.map str))
+
+    let canonicalPath (raw: string) =
+        toUtf8 (str raw)
+
+    let legacyPath (segments: string list list) =
+        toUtf8 (arr (segments |> List.map (fun words -> arr (words |> List.map str))))
+
+    let canonicalFqName (raw: string) =
+        toUtf8 (str raw)
+
+    let legacyFqName (pkg: string list list) (modPath: string list list) (local: string list) =
+        toUtf8 (
+            arr
+                [
+                    arr (pkg |> List.map (fun words -> arr (words |> List.map str)))
+                    arr (modPath |> List.map (fun words -> arr (words |> List.map str)))
+                    arr (local |> List.map str)
+                ]
+        )
+
+    let canonicalQName (raw: string) =
+        toUtf8 (str raw)
+
+    let legacyQName (modPath: string list list) (local: string list) =
+        toUtf8 (
+            arr
+                [
+                    arr (modPath |> List.map (fun words -> arr (words |> List.map str)))
+                    arr (local |> List.map str)
+                ]
+        )
+
+    let standaloneExpressionBodyWithConstraint (constraintPayload: JsonValue) =
+        toUtf8 (
+            obj
+                [
+                    "ExpressionBody",
+                    obj
+                        [
+                            "inputTypes", obj []
+                            "outputType",
+                            obj
+                                [
+                                    "Reference",
+                                    obj
+                                        [
+                                            "fqname", str (CanonicalNames.fqNameToString sdkIntFq)
+                                            "attributes", obj [ "constraints", obj [ "x", constraintPayload ] ]
+                                        ]
+                                ]
+                            "body", JsonValue.Number "1"
+                        ]
+                ]
+        )
+
 let private withSandbox (f: TestSandbox -> unit) =
     use sandbox = TestSandbox.Create("mck-vnext-tests-")
     f sandbox
@@ -126,7 +192,7 @@ let parserAndCheckTests =
                     Expect.isSome file.Description "file-level #!markdown is stored"
                     Expect.equal file.Cases.Length 2 "two cases parsed, code fence in markdown ignored"
                     let c1 = file.Cases[0]
-                    Expect.equal c1.Id "values-0002" "case 1 id"
+                    Expect.equal c1.Id.Value "values-0002" "case 1 id"
                     Expect.equal c1.Title "Variable spelling" "case 1 title"
                     Expect.equal c1.Description (Some "A bare variable reference in v4 IR.") "prose trimmed"
                     Expect.equal c1.Meta.Requires.Length 2 "inherits defaults requires"
@@ -135,7 +201,7 @@ let parserAndCheckTests =
                     Expect.equal c1.Expectations.Length 1 "one expectation"
                     Expect.equal c1.Expectations[0].Compare (Some CompareMode.Exact) "compare exact"
                     let c2 = file.Cases[1]
-                    Expect.equal c2.Id "values-0011" "case 2 id"
+                    Expect.equal c2.Id.Value "values-0011" "case 2 id"
                     Expect.equal c2.Expectations[0].Compare (Some CompareMode.Json) "compare json")
 
             testCase "materializes hex, no-eof-newline, crlf, --ref, and trailing blank line verbatim" (fun () ->
@@ -582,8 +648,8 @@ let prepareVerifyAndRenderTests =
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.appliedTypeRefShorthand V4IrNodeMother.sdkDictFq [ str "k"; str "v" ]) (V4IrNodeMother.expandedTypeRef V4IrNodeMother.sdkDictFq [ str "v"; str "k" ])) "applied Reference preserves type argument order"
 
                 // IR numeric values compare independently of JSON spelling (e.g. v3 FloatLiteral 1.0 vs 1 vs 1e0)
-                Expect.isOk (MckComparators.compareIrSemantic (Some "3") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.0]""") (Encoding.UTF8.GetBytes """["FloatLiteral", 1]""")) "IR v3 FloatLiteral 1.0 equals 1"
-                Expect.isError (MckComparators.compareIrSemantic (Some "3") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.0]""") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.5]""")) "IR v3 FloatLiteral 1.0 differs from 1.5"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "3") (V4IrNodeMother.v3FloatLiteral "1.0") (V4IrNodeMother.v3FloatLiteral "1")) "IR v3 FloatLiteral 1.0 equals 1"
+                Expect.isError (MckComparators.compareIrSemantic (Some "3") (V4IrNodeMother.v3FloatLiteral "1.0") (V4IrNodeMother.v3FloatLiteral "1.5")) "IR v3 FloatLiteral 1.0 differs from 1.5"
 
                 // Derive two-dependency v3 Libraries from FixtureCatalog.Models.V3DailyRate via ClassicJson + ClassicJsonWriter (no handwritten IR JSON)
                 use v3DailyDoc = JsonDocument.Parse(FixtureCatalog.ReadBytes FixtureCatalog.Models.V3DailyRate)
@@ -640,53 +706,68 @@ let prepareVerifyAndRenderTests =
 
                 // Standalone v4 naming nodes (Name, Path, FQName, QName) normalize canonical strings vs legacy arrays when node kind is declared
                 Expect.isOk
-                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Name") (Encoding.UTF8.GetBytes "\"foo-bar\"") (Encoding.UTF8.GetBytes """["foo","bar"]"""))
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Name") (V4IrNodeMother.canonicalName "foo-bar") (V4IrNodeMother.legacyName [ "foo"; "bar" ]))
                     "v4 Name canonical string matches legacy word array"
 
                 Expect.isOk
-                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Name") (Encoding.UTF8.GetBytes "\"value-in-USD\"") (Encoding.UTF8.GetBytes """["value","in","u","s","d"]"""))
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Name") (V4IrNodeMother.canonicalName "value-in-USD") (V4IrNodeMother.legacyName [ "value"; "in"; "u"; "s"; "d" ]))
                     "v4 Name initialism string matches legacy word array"
 
                 Expect.isError
-                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Name") (Encoding.UTF8.GetBytes "\"foo-bar\"") (Encoding.UTF8.GetBytes "\"bar-foo\""))
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Name") (V4IrNodeMother.canonicalName "foo-bar") (V4IrNodeMother.canonicalName "bar-foo"))
                     "v4 Name detects distinct names"
 
                 Expect.isOk
-                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Path") (Encoding.UTF8.GetBytes "\"morphir/SDK\"") (Encoding.UTF8.GetBytes """[["morphir"],["s","d","k"]]"""))
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Path") (V4IrNodeMother.canonicalPath "morphir/SDK") (V4IrNodeMother.legacyPath [ [ "morphir" ]; [ "s"; "d"; "k" ] ]))
                     "v4 Path canonical string matches legacy array"
 
                 Expect.isError
-                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Path") (Encoding.UTF8.GetBytes "\"morphir/SDK\"") (Encoding.UTF8.GetBytes "\"morphir/sdk\""))
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Path") (V4IrNodeMother.canonicalPath "morphir/SDK") (V4IrNodeMother.canonicalPath "morphir/sdk"))
                     "v4 Path distinguishes SDK initialism from sdk word"
 
                 Expect.isOk
-                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "FQName") (Encoding.UTF8.GetBytes "\"morphir/SDK:list#map\"") (Encoding.UTF8.GetBytes """[[["morphir"],["s","d","k"]],[["list"]],["map"]]"""))
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "FQName") (V4IrNodeMother.canonicalFqName "morphir/SDK:list#map") (V4IrNodeMother.legacyFqName [ [ "morphir" ]; [ "s"; "d"; "k" ] ] [ [ "list" ] ] [ "map" ]))
                     "v4 FQName canonical string matches legacy [pkg, mod, name] array"
 
                 Expect.isError
-                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "FQName") (Encoding.UTF8.GetBytes "\"morphir/SDK:list#map\"") (Encoding.UTF8.GetBytes "\"morphir/SDK:list#filter\""))
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "FQName") (V4IrNodeMother.canonicalFqName "morphir/SDK:list#map") (V4IrNodeMother.canonicalFqName "morphir/SDK:list#filter"))
                     "v4 FQName detects distinct local names"
 
                 Expect.isOk
-                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "QName") (Encoding.UTF8.GetBytes "\"list#map\"") (Encoding.UTF8.GetBytes """[[["list"]],["map"]]"""))
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "QName") (V4IrNodeMother.canonicalQName "list#map") (V4IrNodeMother.legacyQName [ [ "list" ] ] [ "map" ]))
                     "v4 QName canonical string matches legacy [mod, name] array"
 
                 // Inferred Naming mode (.single.name without explicit Meta.Node) handles single-segment paths like "foo" vs [["foo"]]
                 Expect.isOk
-                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Naming") (Encoding.UTF8.GetBytes "\"foo\"") (Encoding.UTF8.GetBytes """[["foo"]]"""))
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Naming") (V4IrNodeMother.canonicalPath "foo") (V4IrNodeMother.legacyPath [ [ "foo" ] ]))
                     "inferred Naming accepts single-segment Path string vs legacy nested array"
 
                 Expect.isError
-                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Naming") (Encoding.UTF8.GetBytes "\"foo\"") (Encoding.UTF8.GetBytes """[["bar"]]"""))
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Naming") (V4IrNodeMother.canonicalPath "foo") (V4IrNodeMother.legacyPath [ [ "bar" ] ]))
                     "inferred Naming rejects distinct single-segment Path"
 
                 Expect.isOk
-                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Naming") (Encoding.UTF8.GetBytes "\"foo-bar\"") (Encoding.UTF8.GetBytes """["foo","bar"]"""))
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Naming") (V4IrNodeMother.canonicalName "foo-bar") (V4IrNodeMother.legacyName [ "foo"; "bar" ]))
                     "inferred Naming accepts canonical Name string vs legacy word array"
 
                 Expect.isError
-                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Path") (Encoding.UTF8.GetBytes "\"foo-bar\"") (Encoding.UTF8.GetBytes """["foo","bar"]"""))
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Path") (V4IrNodeMother.canonicalPath "foo-bar") (V4IrNodeMother.legacyName [ "foo"; "bar" ]))
                     "explicit Path node strictly rejects 1-segment vs 2-segment path"
+
+                // Standalone v4 ValueDefinition preserves arbitrary attribute constraint data without IR reference rewriting
+                let defConstraintObj =
+                    V4IrNodeMother.standaloneExpressionBodyWithConstraint (obj [ "Reference", str (CanonicalNames.fqNameToString V4IrNodeMother.sdkBoolFq) ])
+
+                let defConstraintStr =
+                    V4IrNodeMother.standaloneExpressionBodyWithConstraint (str (CanonicalNames.fqNameToString V4IrNodeMother.sdkBoolFq))
+
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "ValueDefinition") defConstraintObj defConstraintObj)
+                    "standalone ValueDefinition matches itself"
+
+                Expect.isError
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "ValueDefinition") defConstraintObj defConstraintStr)
+                    "standalone ValueDefinition must not rewrite Reference objects inside attributes.constraints"
 
                 // v4 inputTypes must preserve parameter order (x, y != y, x), while empty [] equals empty {}
                 let paramsXY = V4IrNodeMother.inputTypesMap [ "x", V4IrNodeMother.sdkIntFq; "y", V4IrNodeMother.sdkBoolFq ]
@@ -713,8 +794,8 @@ let prepareVerifyAndRenderTests =
                 // v4 Variable shorthands normalize ({"Variable":"x"} == "x"), while bare v4 numbers preserve int vs float literal type
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.taggedVariable "x") (V4IrNodeMother.variableType "x")) "tagged Variable matches bare variable string"
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.appliedTypeRefShorthand V4IrNodeMother.sdkListFq [ obj [ "Variable", str "a" ] ]) (V4IrNodeMother.expandedTypeRef V4IrNodeMother.sdkListFq [ str "a" ])) "nested Variable inside Reference matches bare string"
-                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "1") (Encoding.UTF8.GetBytes "1.0")) "bare v4 int 1 must not equal bare v4 float 1.0"
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "1.0") (Encoding.UTF8.GetBytes "1e0")) "bare v4 float 1.0 equals 1e0"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.bareNumber "1") (V4IrNodeMother.bareNumber "1.0")) "bare v4 int 1 must not equal bare v4 float 1.0"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.bareNumber "1.0") (V4IrNodeMother.bareNumber "1e0")) "bare v4 float 1.0 equals 1e0"
 
                 // v4 Reference attributes (constraints/extensions) are preserved, and bare vs tagged List values match
                 let refMin1 = V4IrNodeMother.constrainedIntTypeRef 1
@@ -800,6 +881,7 @@ let prepareVerifyAndRenderTests =
 
                     // Invariant-bearing boundary types must not expose public constructors (Rule 2: parse, don't validate)
                     Expect.isEmpty (typeof<LoadedMckKit>.GetConstructors()) "LoadedMckKit has no public constructor"
+                    Expect.isEmpty (typeof<MckCase>.GetConstructors()) "MckCase has no public constructor"
                     Expect.isEmpty (typeof<CapabilityClaimSet>.GetConstructors()) "CapabilityClaimSet has no public constructor"
                     Expect.isEmpty (typeof<ObservationsDocument>.GetConstructors()) "ObservationsDocument has no public constructor"
 
