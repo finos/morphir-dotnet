@@ -149,6 +149,20 @@ module private V4IrNodeMother =
                 ]
         )
 
+    let standaloneExpressionBodyWithOutputType (outputTypeFq: string) =
+        toUtf8 (
+            obj
+                [
+                    "ExpressionBody",
+                    obj
+                        [
+                            "inputTypes", obj []
+                            "outputType", str outputTypeFq
+                            "body", JsonValue.Bool true
+                        ]
+                ]
+        )
+
     let standaloneExpressionBodyWithConstraint (attrKey: string) (constraintPayload: JsonValue) =
         toUtf8 (
             obj
@@ -816,6 +830,15 @@ let prepareVerifyAndRenderTests =
                 Expect.isError
                     (MckComparators.compareIrSemanticForNode (Some "4") (Some "ValueDefinition") defAttrsAliasObj defAttrsAliasStr)
                     "standalone ValueDefinition must not rewrite Reference objects inside attrs.constraints"
+
+                // Standalone v4 ValueDefinition preserves distinct canonical package names (morphir/SDK vs morphir/sdk)
+                Expect.isError
+                    (MckComparators.compareIrSemanticForNode
+                        (Some "4")
+                        (Some "ValueDefinition")
+                        (V4IrNodeMother.standaloneExpressionBodyWithOutputType "morphir/SDK:basics#bool")
+                        (V4IrNodeMother.standaloneExpressionBodyWithOutputType "morphir/sdk:basics#bool"))
+                    "standalone ValueDefinition must distinguish morphir/SDK from morphir/sdk"
 
                 // v4 inputTypes must preserve parameter order (x, y != y, x), while empty [] equals empty {}
                 let paramsXY = V4IrNodeMother.inputTypesMap [ "x", V4IrNodeMother.sdkIntFq; "y", V4IrNodeMother.sdkBoolFq ]

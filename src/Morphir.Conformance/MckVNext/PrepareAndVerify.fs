@@ -341,11 +341,11 @@ module MckComparators =
         | _ -> None
 
     let private normalizeIrFqName (raw: string) : string =
-        // Normalize case-insensitive Morphir SDK segment casing (e.g. morphir/SDK:basics#bool vs morphir/sdk:basics#bool)
-        if raw.StartsWith("morphir/sdk:", StringComparison.OrdinalIgnoreCase) then
-            "morphir/SDK:" + raw.Substring("morphir/sdk:".Length)
-        else
-            raw
+        // Normalize strictly through CanonicalNames so equivalent initialism spellings match while
+        // distinct package names (e.g. morphir/SDK vs morphir/sdk) remain distinct.
+        match CanonicalNames.parseFQName raw with
+        | Ok fq -> CanonicalNames.fqNameToString fq
+        | Error _ -> raw
 
     let private tryUnwrapExpressionBody (value: IrJson) : IrJson =
         match value with
