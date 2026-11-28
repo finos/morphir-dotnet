@@ -153,6 +153,46 @@ type CaseId =
     private
     | CaseId of string
 
+    static member private ReservedDeviceNames =
+        HashSet<string>(
+            [|
+                "CON"
+                "PRN"
+                "AUX"
+                "NUL"
+                "COM1"
+                "COM2"
+                "COM3"
+                "COM4"
+                "COM5"
+                "COM6"
+                "COM7"
+                "COM8"
+                "COM9"
+                "COM\u00B9"
+                "COM\u00B2"
+                "COM\u00B3"
+                "LPT1"
+                "LPT2"
+                "LPT3"
+                "LPT4"
+                "LPT5"
+                "LPT6"
+                "LPT7"
+                "LPT8"
+                "LPT9"
+                "LPT\u00B9"
+                "LPT\u00B2"
+                "LPT\u00B3"
+            |],
+            StringComparer.OrdinalIgnoreCase
+        )
+
+    static member private IsReservedDeviceName(segment: string) : bool =
+        let dot = segment.IndexOf '.'
+        let stem = (if dot < 0 then segment else segment.Substring(0, dot)).TrimEnd ' '
+        CaseId.ReservedDeviceNames.Contains stem
+
     /// <summary>Raw case identifier text.</summary>
     member this.Value =
         let (CaseId raw) = this
@@ -168,6 +208,7 @@ type CaseId =
             && id <> ".."
             && not (Path.IsPathRooted id)
             && not (id.EndsWith('.') || id.EndsWith(' '))
+            && not (CaseId.IsReservedDeviceName id)
             && (id
                 |> Seq.forall (fun ch ->
                     ch >= ' '

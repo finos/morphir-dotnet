@@ -103,7 +103,7 @@ public sealed class MckVNextCommandTests
 
         // Simulate a ~25-line native binding loop reading index.json + raw in/ and writing actual/ + observations.json
         var index = JsonNode.Parse(File.ReadAllText(Path.Combine(workDir, "index.json")))!.AsObject();
-        var records = new JsonArray();
+        var records = new List<JsonNode>();
         foreach (var item in index["cases"]!.AsArray())
         {
             var caseId = item!["caseId"]!.GetValue<string>();
@@ -113,26 +113,15 @@ public sealed class MckVNextCommandTests
             var outFull = Path.Combine(workDir, outRel);
             Directory.CreateDirectory(Path.GetDirectoryName(outFull)!);
             File.WriteAllBytes(outFull, raw);
-            records.Add(new JsonObject
-            {
-                ["caseId"] = caseId,
-                ["status"] = "ok",
-                ["outputPath"] = outRel,
-                ["outputDir"] = null,
-                ["diagnostics"] = new JsonArray(),
-                ["events"] = new JsonArray(),
-                ["errorMessage"] = null,
-            });
+            records.Add(MckObservationsMother.OkRecord(caseId, outRel));
         }
 
-        var obs = new JsonObject
-        {
-            ["$schema"] = MckContract.ObservationsSchemaUrl,
-            ["kitDigest"] = index["kitDigest"]!.GetValue<string>(),
-            ["target"] = new JsonObject { ["kind"] = "library-binding", ["name"] = "dotnet-sample", ["path"] = null, ["arguments"] = new JsonArray() },
-            ["claims"] = index["claims"]!.DeepClone(),
-            ["records"] = records,
-        };
+        var obs = MckObservationsMother.LibraryBindingDocument(
+            MckContract.ObservationsSchemaUrl,
+            index["kitDigest"]!.GetValue<string>(),
+            "dotnet-sample",
+            index["claims"]!,
+            records);
         File.WriteAllText(Path.Combine(workDir, "observations.json"), obs.ToJsonString());
 
         var reportPath = sb.PathOf("report.json");
@@ -162,25 +151,7 @@ public sealed class MckVNextCommandTests
         Directory.CreateDirectory(driversDir);
 
         // 1. Legitimate driver using sandbox, kit.materializeInputs, process.spawn, observe, actual.writeText
-        File.WriteAllText(Path.Combine(driversDir, "good.js"), """
-            export function run(ctx) {
-                const work = ctx.sandbox.create();
-                const dir = work.path("proj");
-                ctx.kit.materializeInputs(dir);
-                const input = work.readText("proj/hello.txt").trim();
-                const digest = work.treeDigest("proj");
-                ctx.observe("digest", { digest });
-                const proc = ctx.process.spawn(ctx.target.path, [...ctx.target.args, "check", "--help"], {
-                    cwd: dir,
-                    timeoutMs: 15000
-                });
-                const res = proc.waitExit();
-                ctx.observe("help", { exitCode: res.exitCode });
-                if (res.exitCode === 0) {
-                    ctx.actual.writeText("out.txt", input.toUpperCase() + "\n");
-                }
-            }
-            """);
+        File.WriteAllText(Path.Combine(driversDir, "good.js"), MckObservationsMother.GoodCliUppercaseDriver());
 
         File.WriteAllText(
             Path.Combine(kitDir, "good.mck"),
@@ -243,19 +214,8 @@ public sealed class MckVNextCommandTests
         using var host = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work"), limits, CancellationToken.None);
 
         // `morphir-mck bounded-generation observe` waits on stdin; without closing stdin, readLine hits timeout and kills tree!
-        var script = """
-            export function run(ctx) {
-                const work = ctx.sandbox.create();
-                const proc = ctx.process.spawn(ctx.target.path, [...ctx.target.args, "bounded-generation", "observe"], {
-                    cwd: work.root,
-                    timeoutMs: 200
-                });
-                proc.readLine(200);
-            }
-            """;
-
         var engine = new JintScriptEngine();
-        var record = engine.ExecuteCase(script, "timeout.js", host, CancellationToken.None);
+        var record = engine.ExecuteCase(MckObservationsMother.RunawayReadLineDriver(), "timeout.js", host, CancellationToken.None);
         record.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"expected timeout, got {record.Status}: {record.ErrorMessage}");
     }
 
@@ -329,19 +289,8 @@ public sealed class MckVNextCommandTests
         using var host = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work"), limits, CancellationToken.None);
 
         // Write more than the OS pipe buffer (~64 KiB on Linux / ~4-64 KiB on Windows) to a process that never reads stdin -> must hit timeout and kill process tree!
-        var script = """
-            export function run(ctx) {
-                const work = ctx.sandbox.create();
-                const proc = ctx.process.spawn(ctx.target.path, ctx.target.args, {
-                    cwd: work.root,
-                    timeoutMs: 250
-                });
-                const big = new Uint8Array(512 * 1024);
-                proc.writeBytes(big);
-            }
-            """;
         var engine = new JintScriptEngine();
-        var record = engine.ExecuteCase(script, "stdin-timeout.js", host, CancellationToken.None);
+        var record = engine.ExecuteCase(MckObservationsMother.BlockedStdinWriteDriver(), "stdin-timeout.js", host, CancellationToken.None);
         record.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"expected timeout on blocked stdin write, got {record.Status}: {record.ErrorMessage}");
     }
 
@@ -505,6 +454,11 @@ public sealed class MckVNextCommandTests
         CaseId.TryParse("../escape", out _, out _).Should().BeFalse();
         CaseId.TryParse(".", out _, out _).Should().BeFalse();
         CaseId.TryParse("nested/id", out _, out _).Should().BeFalse();
+        CaseId.TryParse("NUL", out _, out _).Should().BeFalse();
+        CaseId.TryParse("con", out _, out _).Should().BeFalse();
+        CaseId.TryParse("COM1.txt", out _, out _).Should().BeFalse();
+        CaseId.TryParse("lpt9.json", out _, out _).Should().BeFalse();
+        CaseId.TryParse("COM\u00B9", out _, out _).Should().BeFalse();
 
         CaseId.TryParse("values-0002", out var valid, out var err).Should().BeTrue();
         err.Should().BeNull();
@@ -526,53 +480,26 @@ public sealed class MckVNextCommandTests
 
         using (var hostCycle = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-cycle"), new MckDriverLimits(), CancellationToken.None))
         {
-            var cyclicScript = """
-                export function run(ctx) {
-                    const x = {};
-                    x.a = x;
-                    x.b = x;
-                    ctx.observe("cycle", x);
-                }
-                """;
-            var rec = engine.ExecuteCase(cyclicScript, "cycle.js", hostCycle, CancellationToken.None);
+            var rec = engine.ExecuteCase(MckObservationsMother.CyclicObserveDriver(), "cycle.js", hostCycle, CancellationToken.None);
             rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"cyclic object must be refused, got {rec.Status}: {rec.ErrorMessage}");
             rec.ErrorMessage!.Value.Should().Contain("cyclic");
         }
 
         using (var hostDag = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-dag"), new MckDriverLimits(), CancellationToken.None))
         {
-            var dagScript = """
-                export function run(ctx) {
-                    let x = { v: 1 };
-                    for (let i = 0; i < 30; i++) {
-                        x = { a: x, b: x };
-                    }
-                    ctx.observe("dag", x);
-                }
-                """;
-            var rec = engine.ExecuteCase(dagScript, "dag.js", hostDag, CancellationToken.None);
+            var rec = engine.ExecuteCase(MckObservationsMother.ExponentialDagObserveDriver(), "dag.js", hostDag, CancellationToken.None);
             rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"exponential DAG must hit serialization budget, got {rec.Status}: {rec.ErrorMessage}");
         }
 
         using (var hostSparse = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-sparse"), new MckDriverLimits(), CancellationToken.None))
         {
-            var sparseScript = """
-                export function run(ctx) {
-                    ctx.actual.writeBytes("big.bin", new Array(1_000_000_000));
-                }
-                """;
-            var rec = engine.ExecuteCase(sparseScript, "sparse.js", hostSparse, CancellationToken.None);
+            var rec = engine.ExecuteCase(MckObservationsMother.OversizedSparseWriteBytesDriver(), "sparse.js", hostSparse, CancellationToken.None);
             rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"oversized sparse byte array must be refused before allocation, got {rec.Status}: {rec.ErrorMessage}");
         }
 
         using (var hostArgs = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-args"), new MckDriverLimits(), CancellationToken.None))
         {
-            var argsScript = """
-                export function run(ctx) {
-                    ctx.process.spawn(ctx.target.path, new Array(1_000_000));
-                }
-                """;
-            var rec = engine.ExecuteCase(argsScript, "args.js", hostArgs, CancellationToken.None);
+            var rec = engine.ExecuteCase(MckObservationsMother.OversizedSpawnArgsDriver(), "args.js", hostArgs, CancellationToken.None);
             rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"oversized process arg array must be refused before allocation, got {rec.Status}: {rec.ErrorMessage}");
         }
     }

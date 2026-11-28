@@ -605,3 +605,131 @@ public static class MepDescribeMother
         return obj;
     }
 }
+
+/// <summary>
+/// Shared named object-mother builders for MCK vNext observation JSON documents and embedded driver scripts.
+/// </summary>
+public static class MckObservationsMother
+{
+    /// <summary>Creates a passing observation record JSON object for <paramref name="caseId"/> and <paramref name="outputPath"/>.</summary>
+    public static JsonObject OkRecord(string caseId, string outputPath) =>
+        new()
+        {
+            ["caseId"] = caseId,
+            ["status"] = "ok",
+            ["outputPath"] = outputPath,
+            ["outputDir"] = null,
+            ["diagnostics"] = new JsonArray(),
+            ["events"] = new JsonArray(),
+            ["errorMessage"] = null,
+        };
+
+    /// <summary>Creates an <c>observations.json</c> document for a library-binding target.</summary>
+    public static JsonObject LibraryBindingDocument(
+        string schemaUrl,
+        string kitDigest,
+        string targetName,
+        JsonNode claimsNode,
+        IEnumerable<JsonNode> records)
+    {
+        var recordsArray = new JsonArray();
+        foreach (var record in records)
+            recordsArray.Add(record);
+
+        return new JsonObject
+        {
+            ["$schema"] = schemaUrl,
+            ["kitDigest"] = kitDigest,
+            ["target"] = new JsonObject
+            {
+                ["kind"] = "library-binding",
+                ["name"] = targetName,
+                ["path"] = null,
+                ["arguments"] = new JsonArray(),
+            },
+            ["claims"] = claimsNode.DeepClone(),
+            ["records"] = recordsArray,
+        };
+    }
+
+    /// <summary>Legitimate ES-module driver exercising sandbox, <c>materializeInputs</c>, <c>treeDigest</c>, <c>process.spawn</c>, <c>observe</c>, and <c>actual.writeText</c>.</summary>
+    public static string GoodCliUppercaseDriver() => """
+        export function run(ctx) {
+            const work = ctx.sandbox.create();
+            const dir = work.path("proj");
+            ctx.kit.materializeInputs(dir);
+            const input = work.readText("proj/hello.txt").trim();
+            const digest = work.treeDigest("proj");
+            ctx.observe("digest", { digest });
+            const proc = ctx.process.spawn(ctx.target.path, [...ctx.target.args, "check", "--help"], {
+                cwd: dir,
+                timeoutMs: 15000
+            });
+            const res = proc.waitExit();
+            ctx.observe("help", { exitCode: res.exitCode });
+            if (res.exitCode === 0) {
+                ctx.actual.writeText("out.txt", input.toUpperCase() + "\n");
+            }
+        }
+        """;
+
+    /// <summary>Driver that spawns a waiting subprocess and hits a short <c>readLine</c> timeout.</summary>
+    public static string RunawayReadLineDriver() => """
+        export function run(ctx) {
+            const work = ctx.sandbox.create();
+            const proc = ctx.process.spawn(ctx.target.path, [...ctx.target.args, "bounded-generation", "observe"], {
+                cwd: work.root,
+                timeoutMs: 200
+            });
+            proc.readLine(200);
+        }
+        """;
+
+    /// <summary>Driver that writes 512 KiB to a subprocess that never reads stdin.</summary>
+    public static string BlockedStdinWriteDriver() => """
+        export function run(ctx) {
+            const work = ctx.sandbox.create();
+            const proc = ctx.process.spawn(ctx.target.path, ctx.target.args, {
+                cwd: work.root,
+                timeoutMs: 250
+            });
+            const big = new Uint8Array(512 * 1024);
+            proc.writeBytes(big);
+        }
+        """;
+
+    /// <summary>Hostile driver passing a cyclic object to <c>ctx.observe</c>.</summary>
+    public static string CyclicObserveDriver() => """
+        export function run(ctx) {
+            const x = {};
+            x.a = x;
+            x.b = x;
+            ctx.observe("cycle", x);
+        }
+        """;
+
+    /// <summary>Hostile driver passing an exponential shared-reference DAG to <c>ctx.observe</c>.</summary>
+    public static string ExponentialDagObserveDriver() => """
+        export function run(ctx) {
+            let x = { v: 1 };
+            for (let i = 0; i < 30; i++) {
+                x = { a: x, b: x };
+            }
+            ctx.observe("dag", x);
+        }
+        """;
+
+    /// <summary>Hostile driver passing a 1-billion-element sparse array to <c>ctx.actual.writeBytes</c>.</summary>
+    public static string OversizedSparseWriteBytesDriver() => """
+        export function run(ctx) {
+            ctx.actual.writeBytes("big.bin", new Array(1_000_000_000));
+        }
+        """;
+
+    /// <summary>Hostile driver passing a 1-million-element array to <c>ctx.process.spawn</c>.</summary>
+    public static string OversizedSpawnArgsDriver() => """
+        export function run(ctx) {
+            ctx.process.spawn(ctx.target.path, new Array(1_000_000));
+        }
+        """;
+}
