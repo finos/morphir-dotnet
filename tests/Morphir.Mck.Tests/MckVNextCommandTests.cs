@@ -329,6 +329,27 @@ public sealed class MckVNextCommandTests
             "--exec", execCmd);
         excludedRun.ExitCode.Should().Be(1, "--exclude-claim must narrow claims loaded from --claims");
         excludedRun.Stderr.Should().Contain("No cases were selected");
+
+        // Cancelling --exec terminates the binding process tree promptly instead of leaving a runaway child behind
+        using var cancelCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        var slowCmd = $"\"{Dotnet}\" exec \"{ProcessHelper.AssemblyPath}\" sleep 30000";
+        var cancelOut = new StringWriter();
+        var cancelErr = new StringWriter();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var exit = await MckApplication.RunAsync(
+                ["run", "--kit", kitDir, "--claims", claimsPath, "--out", workDir, "--exec", slowCmd],
+                cancelOut,
+                cancelErr,
+                cancelCts.Token);
+            exit.Should().NotBe(0, "cancelled --exec must not succeed");
+        }
+        catch (OperationCanceledException)
+        {
+            // Direct cancellation propagation is also valid.
+        }
+        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "cancelled --exec must terminate its process tree promptly");
     }
 
     [Test]
@@ -510,6 +531,19 @@ public sealed class MckVNextCommandTests
             var rec = engine.ExecuteCase(MckObservationsMother.OversizedSpawnArgsDriver(), "args.js", hostArgs, CancellationToken.None);
             rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"oversized process arg array must be refused before allocation, got {rec.Status}: {rec.ErrorMessage}");
         }
+
+        // Oversized sparse files in a sandbox must be refused before allocation in both ReadBytes and TreeDigest
+        var sparseSandbox = new ConfinedSandbox(sb.PathOf("bounded-sb"), maxFileReadBytes: 1024, maxTreeDigestBytes: 2048);
+        Directory.CreateDirectory(sparseSandbox.Root);
+        var oversizedPath = Path.Combine(sparseSandbox.Root, "huge.bin");
+        using (var fs = File.Create(oversizedPath))
+            fs.SetLength(4096);
+
+        Action readOversized = () => sparseSandbox.ReadBytes("huge.bin");
+        readOversized.Should().Throw<MckSandboxRefusedException>().WithMessage("*maximum read limit*");
+
+        Action digestOversized = () => sparseSandbox.TreeDigest(".");
+        digestOversized.Should().Throw<MckSandboxRefusedException>().WithMessage("*maximum limit*");
     }
 
     [Test]

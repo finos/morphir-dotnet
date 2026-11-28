@@ -139,7 +139,7 @@ public sealed class MckCaseHost : IDisposable
         var root = Path.GetFullPath(Path.Combine(_sandboxContainerRoot, $"sb-{idx.ToString(CultureInfo.InvariantCulture)}"));
         Directory.CreateDirectory(root);
         _sandboxRoots.Add(root);
-        return new ConfinedSandbox(root);
+        return new ConfinedSandbox(root, _ct, _scriptDeadlineCt);
     }
 
     // -------------------------------------------------------------------------
@@ -412,9 +412,26 @@ public sealed class MckCaseHost : IDisposable
 }
 
 /// <summary>One isolated sandbox directory handle exposed to driver scripts via <c>ctx.sandbox.create()</c>.</summary>
-public sealed class ConfinedSandbox(string root)
+public sealed class ConfinedSandbox(
+    string root,
+    CancellationToken ct = default,
+    CancellationToken scriptDeadlineCt = default,
+    long maxFileReadBytes = ConfinedSandbox.DefaultMaxFileReadBytes,
+    long maxTreeDigestBytes = ConfinedSandbox.DefaultMaxTreeDigestBytes,
+    int maxTreeDigestFiles = ConfinedSandbox.DefaultMaxTreeDigestFiles)
 {
+    public const long DefaultMaxFileReadBytes = 16L * 1024 * 1024;
+    public const long DefaultMaxTreeDigestBytes = 64L * 1024 * 1024;
+    public const int DefaultMaxTreeDigestFiles = 10_000;
+
     public string Root { get; } = Path.GetFullPath(root);
+
+    private void CheckDeadline(string opName)
+    {
+        if (scriptDeadlineCt.IsCancellationRequested)
+            throw new MckDriverTimeoutException($"{opName}: exceeded script deadline.");
+        ct.ThrowIfCancellationRequested();
+    }
 
     public string ResolvePath(string relPath)
     {
@@ -429,17 +446,38 @@ public sealed class ConfinedSandbox(string root)
 
     public byte[] ReadBytes(string relPath)
     {
+        CheckDeadline("sandbox.readBytes");
         var full = ResolvePath(relPath);
         if (!File.Exists(full))
             throw new FileNotFoundException($"Sandbox file '{relPath}' does not exist.", relPath);
 
-        return File.ReadAllBytes(full);
+        using var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (fs.Length > maxFileReadBytes)
+            throw new MckSandboxRefusedException(
+                $"sandbox.readBytes: file '{relPath}' ({fs.Length} bytes) exceeds maximum read limit ({maxFileReadBytes} bytes).");
+
+        using var ms = new MemoryStream((int)Math.Min(fs.Length, 65_536));
+        var chunk = new byte[65_536];
+        long total = 0;
+        int read;
+        while ((read = fs.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            CheckDeadline("sandbox.readBytes");
+            total += read;
+            if (total > maxFileReadBytes)
+                throw new MckSandboxRefusedException(
+                    $"sandbox.readBytes: file '{relPath}' exceeded maximum read limit ({maxFileReadBytes} bytes).");
+            ms.Write(chunk, 0, read);
+        }
+
+        return ms.ToArray();
     }
 
     public string ReadText(string relPath) => Encoding.UTF8.GetString(ReadBytes(relPath));
 
     public void WriteBytes(string relPath, byte[] bytes)
     {
+        CheckDeadline("sandbox.writeBytes");
         var full = ResolvePath(relPath);
         var parent = Path.GetDirectoryName(full);
         if (!string.IsNullOrEmpty(parent))
@@ -452,6 +490,7 @@ public sealed class ConfinedSandbox(string root)
 
     public string TreeDigest(string relPath)
     {
+        CheckDeadline("sandbox.treeDigest");
         var dir = string.IsNullOrWhiteSpace(relPath) || relPath == "."
             ? Root
             : ResolvePath(relPath);
@@ -459,18 +498,42 @@ public sealed class ConfinedSandbox(string root)
         if (!Directory.Exists(dir))
             throw new DirectoryNotFoundException($"Sandbox directory '{relPath}' does not exist.");
 
-        var files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories)
-            .Select(f => (Rel: Path.GetRelativePath(dir, f).Replace('\\', '/'), Full: f))
-            .OrderBy(x => x.Rel, StringComparer.Ordinal)
-            .ToArray();
+        var files = new List<(string Rel, string Full)>();
+        foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+        {
+            CheckDeadline("sandbox.treeDigest");
+            if (files.Count >= maxTreeDigestFiles)
+                throw new MckSandboxRefusedException(
+                    $"sandbox.treeDigest: file count exceeded maximum limit ({maxTreeDigestFiles}).");
+            files.Add((Path.GetRelativePath(dir, file).Replace('\\', '/'), file));
+        }
+
+        files.Sort((a, b) => StringComparer.Ordinal.Compare(a.Rel, b.Rel));
 
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[65_536];
+        long totalDigested = 0;
         foreach (var (rel, full) in files)
         {
+            CheckDeadline("sandbox.treeDigest");
             MckCaseHost.CheckNoSymlinkEscape(Root, full, "sandbox.treeDigest");
-            var content = File.ReadAllBytes(full);
-            sha.AppendData(Encoding.UTF8.GetBytes(rel + "\n" + content.Length.ToString(CultureInfo.InvariantCulture) + "\n"));
-            sha.AppendData(content);
+
+            using var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (fs.Length > maxTreeDigestBytes - totalDigested)
+                throw new MckSandboxRefusedException(
+                    $"sandbox.treeDigest: cumulative file size exceeded maximum limit ({maxTreeDigestBytes} bytes).");
+
+            sha.AppendData(Encoding.UTF8.GetBytes(rel + "\n" + fs.Length.ToString(CultureInfo.InvariantCulture) + "\n"));
+            int read;
+            while ((read = fs.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                CheckDeadline("sandbox.treeDigest");
+                totalDigested += read;
+                if (totalDigested > maxTreeDigestBytes)
+                    throw new MckSandboxRefusedException(
+                        $"sandbox.treeDigest: cumulative file size exceeded maximum limit ({maxTreeDigestBytes} bytes).");
+                sha.AppendData(buffer.AsSpan(0, read));
+            }
             sha.AppendData([0x0A]);
         }
 

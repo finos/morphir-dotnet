@@ -513,13 +513,24 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
         psi.Environment["MCK_WORK_DIR"] = workDir;
 
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start --exec command: {execCmd}");
-        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
-        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
-        var cmdOut = await stdoutTask.ConfigureAwait(false);
-        var cmdErr = await stderrTask.ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(cmdOut)) _stderr.WriteLine(cmdOut);
-        if (!string.IsNullOrWhiteSpace(cmdErr)) _stderr.WriteLine(cmdErr);
+        try
+        {
+            var stderrTask = proc.StandardError.ReadToEndAsync(ct);
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
+            await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+            var cmdOut = await stdoutTask.ConfigureAwait(false);
+            var cmdErr = await stderrTask.ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(cmdOut)) _stderr.WriteLine(cmdOut);
+            if (!string.IsNullOrWhiteSpace(cmdErr)) _stderr.WriteLine(cmdErr);
+        }
+        finally
+        {
+            if (!proc.HasExited)
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { /* best-effort tree termination */ }
+                try { proc.WaitForExit(5_000); } catch { /* best-effort wait */ }
+            }
+        }
 
         if (proc.ExitCode != 0)
         {
