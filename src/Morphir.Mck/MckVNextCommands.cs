@@ -483,7 +483,7 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
             claims = builtClaims;
         }
 
-        if (!MckVNextApi.TryPrepare(kit, claims, workDir, out _, out var prepErr))
+        if (!MckVNextApi.TryPrepare(kit, claims, workDir, includeUnclaimed: checkUnderclaims, out _, out var prepErr))
         {
             _stderr.WriteLine($"Error: mck.prepare_failed: {prepErr}");
             return 1;

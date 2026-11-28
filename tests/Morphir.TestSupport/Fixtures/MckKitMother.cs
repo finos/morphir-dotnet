@@ -441,6 +441,21 @@ public static class MckKitMother
                 .WithExpect("out.json", expectedJson, compareMode: "ir-semantic", explicitEnd: true))
             .Build();
 
+    /// <summary>Two-case kit pairing a claimed JSON value case with an unclaimed Ion value case for <c>--exec --check-underclaims</c> probing.</summary>
+    public static string ExecUnderclaimProbeSuite() =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named("exec-1", "Claimed echo JSON")
+                .WithMeta(requires: ["ir.codec.v4.json.single.value"], node: "Value")
+                .WithInput("input.json", """{"Variable":"x"}""")
+                .WithExpect("output.json", """{ "Variable": "x" }""", compareMode: "json"))
+            .WithCase(c => c
+                .Named("exec-unclaimed", "Unclaimed probe case")
+                .WithMeta(requires: ["ir.codec.v4.ion.single.value"], node: "Value")
+                .WithInput("input.json", """{"Variable":"y"}""")
+                .WithExpect("output.json", """{ "Variable": "y" }""", compareMode: "json"))
+            .Build();
+
     /// <summary>Renders a TOML claims document pinned to <paramref name="schemaUrl"/>.</summary>
     public static string ClaimsToml(string schemaUrl, IReadOnlyList<string> include, IReadOnlyList<string>? exclude = null)
     {
@@ -651,6 +666,15 @@ public static class MckObservationsMother
             ["records"] = recordsArray,
         };
     }
+
+    /// <summary>Creates a prototype <c>observations.json</c> template (with one prototype record) for external binding test helpers.</summary>
+    public static JsonObject BindingTemplate(string schemaUrl, string targetName) =>
+        LibraryBindingDocument(
+            schemaUrl,
+            kitDigest: "",
+            targetName: targetName,
+            claimsNode: new JsonObject(),
+            records: [OkRecord("__CASE_ID__", "__OUTPUT_PATH__")]);
 
     /// <summary>Legitimate ES-module driver exercising sandbox, <c>materializeInputs</c>, <c>treeDigest</c>, <c>process.spawn</c>, <c>observe</c>, and <c>actual.writeText</c>.</summary>
     public static string GoodCliUppercaseDriver() => """

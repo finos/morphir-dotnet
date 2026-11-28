@@ -1119,17 +1119,25 @@ type PrepareResult =
 module MckWorkspace =
     /// <summary>
     /// Prepares an isolated workspace containing a path-only <c>index.json</c> and raw <c>in/&lt;caseId&gt;/...</c>
-    /// files for all cases matching <paramref name="claims"/>, stripping all <c>#!expect</c> data.
+    /// files for all cases matching <paramref name="claims"/> (or all kit cases when <paramref name="includeUnclaimed"/>
+    /// is <c>true</c> for under-claim probing), stripping all <c>#!expect</c> data while keeping <paramref name="claims"/> unchanged.
     /// </summary>
-    [<CompiledName("Prepare")>]
-    let prepare (kit: LoadedMckKit, claims: CapabilityClaimSet, outDir: string) : Result<PrepareResult, string> =
-        let selected =
+    [<CompiledName("PrepareWithMode")>]
+    let prepareWithMode
+        (
+            kit: LoadedMckKit,
+            claims: CapabilityClaimSet,
+            outDir: string,
+            includeUnclaimed: bool
+        ) : Result<PrepareResult, string> =
+        let required =
             kit.AllCases
             |> List.filter (fun c -> CapabilityResolution.isCaseRequired claims c.Meta.Requires)
 
-        if List.isEmpty selected then
+        if List.isEmpty required then
             Error "No cases were selected by the provided capability claims."
         else
+            let selected = if includeUnclaimed then kit.AllCases else required
             let fullOut = Path.GetFullPath outDir
             let inRoot = Path.Combine(fullOut, "in")
             let actualRoot = Path.Combine(fullOut, "actual")
@@ -1211,6 +1219,14 @@ module MckWorkspace =
                         IndexPath = indexPath
                         Index = index
                     }
+
+    /// <summary>
+    /// Prepares an isolated workspace containing a path-only <c>index.json</c> and raw <c>in/&lt;caseId&gt;/...</c>
+    /// files for all cases matching <paramref name="claims"/>, stripping all <c>#!expect</c> data.
+    /// </summary>
+    [<CompiledName("Prepare")>]
+    let prepare (kit: LoadedMckKit, claims: CapabilityClaimSet, outDir: string) : Result<PrepareResult, string> =
+        prepareWithMode (kit, claims, outDir, false)
 
     /// <summary>Resolves an observation output path strictly confined under <c>&lt;work&gt;/actual/</c>, walking all ancestors for symlink escapes.</summary>
     let private resolveConfinedActualPath (workDir: string) (relPath: string) : Result<string, string> =

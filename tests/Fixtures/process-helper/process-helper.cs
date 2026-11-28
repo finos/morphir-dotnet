@@ -13,7 +13,7 @@
 //   line-then-eof-burst <n>       writes "first-line\n", waits for stdin EOF, writes n bytes of 'a' to stdout, exits 0
 //   mixed-burst                   writes "greeting\nContent-Length: 9\r\n\r\n{\"ok\":1}\nTAIL" in one write, exits 0
 //   flood-no-newline              repeatedly writes 'a' bytes to stdout without any newline until pipe closes
-//   mck-echo-binding              reads MCK_WORK_DIR/index.json, copies in/exec-1/input.json -> actual/exec-1/output.json, writes observations.json
+//   mck-echo-binding <template>   reads MCK_WORK_DIR/index.json, copies each case's first input -> actual/<caseId>/output.json, fills the observations template
 //   send-ctrl <pid> <0|1>         Windows only: sends CTRL_C_EVENT (0) or CTRL_BREAK_EVENT (1) to the console of <pid>
 //                                 and writes "sending <UTC ticks>", then "sent"; or "attach-failed <error>" and exits 2, or
 //                                 "generate-failed <error>" and exits 3
@@ -27,6 +27,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 return args switch
 {
@@ -36,7 +37,7 @@ return args switch
     ["line-then-eof-burst", var size] => LineThenEofBurst(int.Parse(size, CultureInfo.InvariantCulture)),
     ["mixed-burst"] => MixedBurst(),
     ["flood-no-newline"] => FloodNoNewline(),
-    ["mck-echo-binding"] => MckEchoBinding(),
+    ["mck-echo-binding", var templatePath] => MckEchoBinding(templatePath),
     ["send-ctrl", var pid, var controlEvent] => OperatingSystem.IsWindows()
         ? ConsoleControl.Send(uint.Parse(pid, CultureInfo.InvariantCulture), uint.Parse(controlEvent, CultureInfo.InvariantCulture))
         : Fail("send-ctrl sends a Windows console control event and runs only on Windows; use kill(pid, SIGINT) elsewhere."),
@@ -119,34 +120,41 @@ static int FloodNoNewline()
     }
 }
 
-static int MckEchoBinding()
+static int MckEchoBinding(string templatePath)
 {
     var workDir = Environment.GetEnvironmentVariable("MCK_WORK_DIR");
     if (string.IsNullOrWhiteSpace(workDir))
         return Fail("MCK_WORK_DIR is not set.");
 
     var indexPath = Path.Combine(workDir, "index.json");
-    using var indexDoc = JsonDocument.Parse(File.ReadAllBytes(indexPath));
-    var digestRaw = indexDoc.RootElement.GetProperty("kitDigest").GetRawText();
-    var claimsRaw = indexDoc.RootElement.GetProperty("claims").GetRawText();
+    var index = JsonNode.Parse(File.ReadAllBytes(indexPath))!.AsObject();
+    var obs = JsonNode.Parse(File.ReadAllBytes(templatePath))!.AsObject();
+    var prototypeRecord = obs["records"]!.AsArray()[0]!.DeepClone().AsObject();
 
-    var actualDir = Path.Combine(workDir, "actual", "exec-1");
-    Directory.CreateDirectory(actualDir);
-    File.Copy(
-        Path.Combine(workDir, "in", "exec-1", "input.json"),
-        Path.Combine(actualDir, "output.json"),
-        overwrite: true);
+    var records = new JsonArray();
+    foreach (var item in index["cases"]!.AsArray())
+    {
+        var caseObj = item!.AsObject();
+        var caseId = caseObj["caseId"]!.GetValue<string>();
+        var inputRel = caseObj["inputs"]!.AsArray()[0]!.AsObject()["materializedPath"]!.GetValue<string>();
+        var outRel = $"actual/{caseId}/output.json";
+        var outFull = Path.Combine(workDir, outRel.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(outFull)!);
+        File.Copy(
+            Path.Combine(workDir, inputRel.Replace('/', Path.DirectorySeparatorChar)),
+            outFull,
+            overwrite: true);
 
-    var obs = $$"""
-        {
-          "$schema": "https://morphir.finos.org/schemas/mck/0.1.0-preview.1/observations.schema.json",
-          "kitDigest": {{digestRaw}},
-          "target": { "kind": "library-binding", "name": "helper-sample", "path": null, "arguments": [] },
-          "claims": {{claimsRaw}},
-          "records": [{ "caseId": "exec-1", "status": "ok", "outputPath": "actual/exec-1/output.json", "outputDir": null, "diagnostics": [], "events": [], "errorMessage": null }]
-        }
-        """;
-    File.WriteAllText(Path.Combine(workDir, "observations.json"), obs, new UTF8Encoding(false));
+        var rec = prototypeRecord.DeepClone().AsObject();
+        rec["caseId"] = caseId;
+        rec["outputPath"] = outRel;
+        records.Add((JsonNode)rec);
+    }
+
+    obs["kitDigest"] = index["kitDigest"]!.DeepClone();
+    obs["claims"] = index["claims"]!.DeepClone();
+    obs["records"] = records;
+    File.WriteAllText(Path.Combine(workDir, "observations.json"), obs.ToJsonString(), new UTF8Encoding(false));
     return 0;
 }
 

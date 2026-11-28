@@ -145,7 +145,19 @@ type MckVNextApi private () =
             [<Out; MaybeNullWhen(false)>] result: byref<PrepareResult>,
             [<Out; MaybeNullWhen(true)>] error: byref<string>
         ) : bool =
-        match MckWorkspace.prepare (kit, claims, outDir) with
+        MckVNextApi.TryPrepare(kit, claims, outDir, includeUnclaimed = false, result = &result, error = &error)
+
+    /// <summary>For C# callers: prepares an isolated workspace for inverted-control bindings, optionally materializing unclaimed cases for under-claim probing.</summary>
+    static member TryPrepare
+        (
+            kit: LoadedMckKit,
+            claims: CapabilityClaimSet,
+            outDir: string,
+            includeUnclaimed: bool,
+            [<Out; MaybeNullWhen(false)>] result: byref<PrepareResult>,
+            [<Out; MaybeNullWhen(true)>] error: byref<string>
+        ) : bool =
+        match MckWorkspace.prepareWithMode (kit, claims, outDir, includeUnclaimed) with
         | Ok prepared ->
             result <- prepared
             error <- Unchecked.defaultof<string>

@@ -309,11 +309,35 @@ public sealed class MckVNextCommandTests
 
         var workDir = sb.PathOf("work");
         var reportPath = sb.PathOf("report.json");
-        var execCmd = $"\"{Dotnet}\" exec \"{ProcessHelper.AssemblyPath}\" mck-echo-binding";
+        var templatePath = sb.PathOf("obs-template.json");
+        File.WriteAllText(templatePath, MckObservationsMother.BindingTemplate(MckContract.ObservationsSchemaUrl, "helper-sample").ToJsonString());
+        var execCmd = $"\"{Dotnet}\" exec \"{ProcessHelper.AssemblyPath}\" mck-echo-binding \"{templatePath}\"";
 
         var run = await RunAsync("run", "--kit", kitDir, "--claims", claimsPath, "--out", workDir, "--report", reportPath, "--exec", execCmd);
         run.ExitCode.Should().Be(0, run.Stderr + "\n" + run.Stdout);
         File.Exists(reportPath).Should().BeTrue();
+
+        // --exec combined with --check-underclaims materializes unclaimed cases into index.json so bindings can probe them while preserving original claims
+        var probeKitDir = sb.PathOf("probe-kit");
+        Directory.CreateDirectory(probeKitDir);
+        File.WriteAllText(Path.Combine(probeKitDir, "probe.mck"), MckKitMother.ExecUnderclaimProbeSuite());
+        var probeWorkDir = sb.PathOf("probe-work");
+        var probeReportPath = sb.PathOf("probe-report.json");
+        var probeRun = await RunAsync(
+            "run", "--kit", probeKitDir,
+            "--claims", claimsPath,
+            "--check-underclaims",
+            "--out", probeWorkDir,
+            "--report", probeReportPath,
+            "--exec", execCmd);
+        probeRun.ExitCode.Should().Be(0, probeRun.Stderr + "\n" + probeRun.Stdout);
+        using (var probeRepDoc = JsonDocument.Parse(File.ReadAllText(probeReportPath)))
+        {
+            probeRepDoc.RootElement.GetProperty("qualified").GetBoolean().Should().BeTrue();
+            var summary = probeRepDoc.RootElement.GetProperty("summary");
+            summary.GetProperty("passed").GetInt32().Should().Be(1);
+            summary.GetProperty("underClaims").GetInt32().Should().Be(1);
+        }
 
         // Reusing --out with a no-op binding command must fail instead of reusing stale observations.json / actual/
         var noopCmd = $"\"{Dotnet}\" exec \"{ProcessHelper.AssemblyPath}\" sleep 0";
