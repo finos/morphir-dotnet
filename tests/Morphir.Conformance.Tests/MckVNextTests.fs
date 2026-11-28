@@ -238,7 +238,22 @@ let parserAndCheckTests =
                     | Ok _ -> failtest "Expected duplicate case id and unknown capability errors"
                     | Error errs ->
                         Expect.isTrue (errs |> List.exists (fun e -> e.Code = "mck.duplicate_case_id")) "duplicate id detected"
-                        Expect.isTrue (errs |> List.exists (fun e -> e.Code = "mck.unknown_capability")) "unknown capability detected"))
+                        Expect.isTrue (errs |> List.exists (fun e -> e.Code = "mck.unknown_capability")) "unknown capability detected")
+
+                // Drive-qualified / Windows-unsafe case IDs rejected by offline checker
+                withSandbox (fun sb ->
+                    File.WriteAllText(
+                        Path.Combine(sb.Root, "drive.mck"),
+                        "#!case C: Drive root\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.json\n{}\n\n#!case C:foo Drive relative\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in b.json\n{}\n"
+                    )
+
+                    match MckParser.loadAndCheckKit (sb.Root, null) with
+                    | Ok _ -> failtest "Expected drive-qualified case IDs to be rejected"
+                    | Error errs ->
+                        Expect.equal
+                            (errs |> List.filter (fun e -> e.Code = "mck.invalid_case_id") |> List.length)
+                            2
+                            "both drive-qualified case IDs rejected"))
         ]
 
 [<Tests>]

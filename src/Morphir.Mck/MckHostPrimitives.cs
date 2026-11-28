@@ -61,10 +61,22 @@ public sealed class MckCaseHost : IDisposable
         _case = mckCase;
         Target = target;
         _workDir = Path.GetFullPath(workDir);
-        _actualCaseRoot = Path.GetFullPath(Path.Combine(_workDir, "actual", mckCase.Id));
+        if (!MckVNextApi.IsSafeCaseId(mckCase.Id))
+            throw new MckSandboxRefusedException($"Case ID '{mckCase.Id}' is not a safe portable directory name.");
+
+        var actualRoot = Path.GetFullPath(Path.Combine(_workDir, "actual"));
+        _actualCaseRoot = Path.GetFullPath(Path.Combine(actualRoot, mckCase.Id));
+        var pathCmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!IsConfined(actualRoot, _actualCaseRoot) || string.Equals(_actualCaseRoot, actualRoot, pathCmp))
+            throw new MckSandboxRefusedException($"Case ID '{mckCase.Id}' escapes actual/ directory.");
+        CheckNoSymlinkEscape(actualRoot, _actualCaseRoot, "MckCaseHost");
         if (Directory.Exists(_actualCaseRoot))
             Directory.Delete(_actualCaseRoot, recursive: true);
-        _sandboxContainerRoot = Path.GetFullPath(Path.Combine(_workDir, ".sandbox", $"{mckCase.Id}-{Guid.NewGuid():N}"));
+
+        var sandboxRootBase = Path.GetFullPath(Path.Combine(_workDir, ".sandbox"));
+        _sandboxContainerRoot = Path.GetFullPath(Path.Combine(sandboxRootBase, $"{mckCase.Id}-{Guid.NewGuid():N}"));
+        if (!IsConfined(sandboxRootBase, _sandboxContainerRoot) || string.Equals(_sandboxContainerRoot, sandboxRootBase, pathCmp))
+            throw new MckSandboxRefusedException($"Case ID '{mckCase.Id}' escapes .sandbox/ directory.");
         _limits = limits;
         _ct = ct;
         Directory.CreateDirectory(_sandboxContainerRoot);
@@ -294,8 +306,8 @@ public sealed class MckCaseHost : IDisposable
         if (relPath.Contains('\\'))
             throw new MckSandboxRefusedException($"{opName}: path '{relPath}' must not contain backslashes.");
 
-        if (relPath.StartsWith('/') || Path.IsPathRooted(relPath))
-            throw new MckSandboxRefusedException($"{opName}: path '{relPath}' must be relative, not absolute.");
+        if (relPath.StartsWith('/') || Path.IsPathRooted(relPath) || relPath.Contains(':'))
+            throw new MckSandboxRefusedException($"{opName}: path '{relPath}' must be relative without drive qualifiers.");
 
         var segments = relPath.Split('/');
         foreach (var seg in segments)

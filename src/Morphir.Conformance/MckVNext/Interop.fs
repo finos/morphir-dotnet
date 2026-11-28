@@ -197,6 +197,12 @@ type MckVNextApi private () =
             error <- msg
             false
 
+    /// <summary>For C# callers: checks whether a case ID is a safe portable single directory segment.</summary>
+    static member IsSafeCaseId(caseId: string | null) : bool =
+        match caseId with
+        | null -> false
+        | id -> MckParser.isSafeCaseId id
+
     /// <summary>For C# callers: checks whether a case is required by a claim set.</summary>
     static member IsCaseRequired(claims: CapabilityClaimSet, caseItem: MckCase) : bool =
         CapabilityResolution.isCaseRequired claims caseItem.Meta.Requires

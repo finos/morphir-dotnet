@@ -59,14 +59,35 @@ module MckParser =
             Message = message
         }
 
-    /// <summary>Validates a relative logical or reference path: slash-separated, no traversal, no backslashes, no leading slash.</summary>
+    /// <summary>Checks whether a case ID is a safe portable single directory segment (no separators, traversal, drive qualifiers, or reserved chars).</summary>
+    [<CompiledName("IsSafeCaseId")>]
+    let isSafeCaseId (id: string) : bool =
+        not (String.IsNullOrWhiteSpace id)
+        && id <> "."
+        && id <> ".."
+        && not (Path.IsPathRooted id)
+        && not (id.EndsWith('.') || id.EndsWith(' '))
+        && (id
+            |> Seq.forall (fun ch ->
+                ch >= ' '
+                && ch <> '/'
+                && ch <> '\\'
+                && ch <> ':'
+                && ch <> '<'
+                && ch <> '>'
+                && ch <> '"'
+                && ch <> '|'
+                && ch <> '?'
+                && ch <> '*'))
+
+    /// <summary>Validates a relative logical or reference path: slash-separated, no traversal, no backslashes, no leading slash or drive qualifier.</summary>
     let validateRelativePath (raw: string) : Result<string, string> =
         if String.IsNullOrWhiteSpace raw then
             Error "Path cannot be empty."
         elif raw.Contains('\\') then
             Error $"Path '{raw}' must use forward slashes ('/'), not backslashes."
-        elif raw.StartsWith('/') || Path.IsPathRooted raw then
-            Error $"Path '{raw}' must be relative, not absolute."
+        elif raw.StartsWith('/') || Path.IsPathRooted raw || raw.Contains(':') then
+            Error $"Path '{raw}' must be relative without drive qualifiers."
         else
             let segments = raw.Split('/')
 
@@ -1136,9 +1157,9 @@ module MckParser =
 
                     for file in parsedFiles do
                         for c in file.Cases do
-                            // Case ID safety (no path separators or traversal)
-                            if c.Id.Contains('/') || c.Id.Contains('\\') || c.Id = "." || c.Id = ".." then
-                                errors.Add(diag "mck.invalid_case_id" file.Path c.Line $"Invalid case ID '{c.Id}': must not contain path separators or traversal segments.")
+                            // Case ID safety (no path separators, traversal, drive qualifiers, or reserved filename chars)
+                            if not (isSafeCaseId c.Id) then
+                                errors.Add(diag "mck.invalid_case_id" file.Path c.Line $"Invalid case ID '{c.Id}': must be a safe portable directory name without path separators, drive qualifiers, or traversal segments.")
 
                             match seenCases.TryGetValue c.Id with
                             | true, (firstFile, firstLine) ->

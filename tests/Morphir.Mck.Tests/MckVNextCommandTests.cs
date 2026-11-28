@@ -693,6 +693,31 @@ public sealed class MckVNextCommandTests
     }
 
     [Test]
+    public async Task MckCaseHostRefusesDriveQualifiedCaseIdBeforeFilesystemAccess()
+    {
+        await using var sb = TestSandbox.Create("mck-vnext-badid-");
+        var kitDir = sb.PathOf("kit");
+        Directory.CreateDirectory(kitDir);
+        File.WriteAllText(Path.Combine(kitDir, "ok.mck"), """
+            #!case valid-1 Valid case
+            #!meta
+            requires = ["runtime.cli.compile-json"]
+            #!in a.txt
+            a
+            #!expect a.txt
+            a
+            """);
+
+        MckVNextApi.TryLoadAndCheckKit(kitDir, null, out var kit, out _).Should().BeTrue();
+        var valid = kit!.AllCasesList[0];
+        var driveCase = new MckCase("C:", valid.Title, valid.Description, valid.Meta, valid.Inputs, valid.Expectations, valid.InlineScript, valid.SourceFile, valid.Line);
+        var target = TargetIdentity.Create(TargetKind.Executable, "dummy", Dotnet, []);
+
+        Action act = () => _ = new MckCaseHost(kit, driveCase, target, sb.PathOf("work"), new MckDriverLimits(), CancellationToken.None);
+        act.Should().Throw<MckSandboxRefusedException>();
+    }
+
+    [Test]
     public async Task HelpListsAllVNextSubcommands()
     {
         var help = await RunAsync("--help");
