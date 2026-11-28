@@ -592,6 +592,67 @@ public sealed class MckVNextCommandTests
     }
 
     [Test]
+    public async Task RunRejectsKitModifiedDuringExecutionBeforeVerifying()
+    {
+        await using var sb = TestSandbox.Create("mck-vnext-tamper-");
+        var kitDir = sb.PathOf("kit");
+        var assetsDir = Path.Combine(kitDir, "assets");
+        Directory.CreateDirectory(assetsDir);
+
+        var expectedAssetPath = Path.Combine(assetsDir, "expected.txt");
+        File.WriteAllText(expectedAssetPath, "original\n");
+
+        var kitText = new MckKitBuilder()
+            .WithCase(c => c
+                .Named("tamper-1", "Referenced fixture tamper check")
+                .WithMeta(requires: ["runtime.cli.compile-json"])
+                .WithInput("in.txt", "input\n")
+                .WithExpectRef("out.txt", "assets/expected.txt")
+                .WithInlineScript(MckObservationsMother.WriteOkOutputDriver()))
+            .Build();
+        File.WriteAllText(Path.Combine(kitDir, "tamper.mck"), kitText);
+
+        var workDir = sb.PathOf("work");
+        var reportPath = sb.PathOf("report.json");
+        var stdout = new System.Text.StringBuilder();
+        var stderr = new StringWriter();
+        var tamperingEngine = new FixtureTamperingEngine(expectedAssetPath, "tampered\n");
+        var runCmd = new MckRunCommand(line => stdout.AppendLine(line), stderr, tamperingEngine);
+        var root = new System.CommandLine.RootCommand { runCmd };
+
+        var exitCode = await root.Parse(
+        [
+            "run",
+            "--kit", kitDir,
+            "--claim", "runtime.cli.compile-json",
+            "--target", Dotnet,
+            "--out", workDir,
+            "--report", reportPath,
+        ]).InvokeAsync();
+
+        exitCode.Should().Be(1, "modifying a referenced kit fixture during execution must fail verification");
+        stderr.ToString().Should().Contain("Kit digest changed during execution");
+        File.Exists(reportPath).Should().BeFalse("no qualified report should be written when the kit changes mid-run");
+    }
+
+    private sealed class FixtureTamperingEngine(string fixturePath, string replacementText) : IMckScriptEngine
+    {
+        public ObservationRecord ExecuteCase(string scriptSource, string scriptName, MckCaseHost host, CancellationToken ct)
+        {
+            File.WriteAllText(fixturePath, replacementText);
+            host.WriteActualText("out.txt", replacementText);
+            return ObservationRecord.Create(
+                host.Case.Id.Value,
+                ObservationStatus.Ok,
+                outputPath: $"actual/{host.Case.Id.Value}/out.txt",
+                outputDir: null,
+                diagnostics: [],
+                events: [],
+                errorMessage: null);
+        }
+    }
+
+    [Test]
     public async Task HelpListsAllVNextSubcommands()
     {
         var help = await RunAsync("--help");

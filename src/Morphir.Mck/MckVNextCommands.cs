@@ -429,14 +429,7 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
         var obsDoc = ObservationsDocument.Create(kit.KitDigest, target, claims, records);
         MckVNextApi.WriteObservationsAtomic(Path.Combine(workDir, "observations.json"), obsDoc);
 
-        if (!MckVNextApi.TryVerify(kit, workDir, checkUnderclaims, reportPath, out var report, out var verifyErr))
-        {
-            _stderr.WriteLine($"Error: mck.verify_failed: {verifyErr}");
-            return 1;
-        }
-
-        _stdout(MckVNextApi.FormatReportJson(report));
-        return report.Qualified ? 0 : 1;
+        return ReloadKitAndVerify(kitPath, vocab, kit.KitDigest, workDir, checkUnderclaims, reportPath);
     }
 
     private async Task<int> RunExecWrapperAsync(
@@ -532,7 +525,32 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
             return 1;
         }
 
-        if (!MckVNextApi.TryVerify(kit, workDir, checkUnderclaims, reportPath, out var report, out var verifyErr))
+        return ReloadKitAndVerify(kitPath, vocab, kit.KitDigest, workDir, checkUnderclaims, reportPath);
+    }
+
+    private int ReloadKitAndVerify(
+        string kitPath,
+        string? vocab,
+        string preExecutionKitDigest,
+        string workDir,
+        bool checkUnderclaims,
+        string? reportPath)
+    {
+        if (!MckVNextApi.TryLoadAndCheckKit(kitPath, vocab, out var reloadedKit, out var reloadDiagnostics))
+        {
+            foreach (var d in reloadDiagnostics)
+                _stderr.WriteLine(d.ToString());
+            return 1;
+        }
+
+        if (!string.Equals(reloadedKit.KitDigest, preExecutionKitDigest, StringComparison.Ordinal))
+        {
+            _stderr.WriteLine(
+                $"Error: mck.verify_failed: Kit digest changed during execution (expected '{preExecutionKitDigest}', reloaded '{reloadedKit.KitDigest}').");
+            return 1;
+        }
+
+        if (!MckVNextApi.TryVerify(reloadedKit, workDir, checkUnderclaims, reportPath, out var report, out var verifyErr))
         {
             _stderr.WriteLine($"Error: mck.verify_failed: {verifyErr}");
             return 1;

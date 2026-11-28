@@ -147,6 +147,16 @@ public sealed class MckCaseBuilder
         return this;
     }
 
+    /// <summary>Adds an external-reference <c>#!expect &lt;path&gt; --ref &lt;refPath&gt;</c> block.</summary>
+    public MckCaseBuilder WithExpectRef(string path, string refPath, string? compareMode = null)
+    {
+        var header = string.IsNullOrWhiteSpace(compareMode)
+            ? $"#!expect {path} --ref {refPath}"
+            : $"#!expect {path} --compare {compareMode} --ref {refPath}";
+        _blocks.Add(header);
+        return this;
+    }
+
     /// <summary>Adds an inline <c>#!script</c> block.</summary>
     public MckCaseBuilder WithInlineScript(string script)
     {
