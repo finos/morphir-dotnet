@@ -253,7 +253,21 @@ let parserAndCheckTests =
                         Expect.equal
                             (errs |> List.filter (fun e -> e.Code = "mck.invalid_case_id") |> List.length)
                             2
-                            "both drive-qualified case IDs rejected"))
+                            "both drive-qualified case IDs rejected")
+
+                // Case-only-differing case IDs rejected to prevent filesystem collisions on Windows/macOS
+                withSandbox (fun sb ->
+                    File.WriteAllText(
+                        Path.Combine(sb.Root, "case-collision.mck"),
+                        "#!case example First\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.json\n{}\n\n#!case Example Second\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in b.json\n{}\n"
+                    )
+
+                    match MckParser.loadAndCheckKit (sb.Root, null) with
+                    | Ok _ -> failtest "Expected case-colliding case IDs to be rejected"
+                    | Error errs ->
+                        Expect.isTrue
+                            (errs |> List.exists (fun e -> e.Code = "mck.duplicate_case_id"))
+                            "case-colliding case IDs detected as duplicate"))
         ]
 
 [<Tests>]
@@ -698,7 +712,16 @@ ef bb bf 7b 7d
                 let docLitObj = Encoding.UTF8.GetBytes """{"Literal":{"DocumentLiteral":{"Reference":{"fqname":"morphir/SDK:basics#bool"}}}}"""
                 let docLitStr = Encoding.UTF8.GetBytes """{"Literal":{"DocumentLiteral":"morphir/SDK:basics#bool"}}"""
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") docLitObj docLitObj) "identical DocumentLiteral matches"
-                Expect.isError (MckComparators.compareIrSemantic (Some "4") docLitObj docLitStr) "DocumentLiteral object payload must not collapse to string")
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") docLitObj docLitStr) "DocumentLiteral object payload must not collapse to string"
+
+                // v4 equivalent literal shorthands normalize while preserving literal type distinctions
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"BoolLiteral":true}}""") (Encoding.UTF8.GetBytes """{"Literal":true}""")) "BoolLiteral typed wrapper matches compact Literal bool"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"BoolLiteral":true}}""") (Encoding.UTF8.GetBytes "true")) "BoolLiteral matches bare true"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"StringLiteral":"hi"}}""") (Encoding.UTF8.GetBytes """{"Literal":"hi"}""")) "StringLiteral typed wrapper matches compact Literal string"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"WholeNumberLiteral":42}}""") (Encoding.UTF8.GetBytes """{"Literal":42}""")) "WholeNumberLiteral matches compact Literal int"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"FloatLiteral":1.5}}""") (Encoding.UTF8.GetBytes """{"Literal":1.5}""")) "FloatLiteral matches compact Literal float"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"CharLiteral":"a"}}""") (Encoding.UTF8.GetBytes """{"Literal":"a"}""")) "CharLiteral must not equal StringLiteral"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"WholeNumberLiteral":1}}""") (Encoding.UTF8.GetBytes """{"Literal":{"FloatLiteral":1.0}}""")) "WholeNumberLiteral must not equal FloatLiteral")
 
             testCase "html renderer escapes script tags, stays offline, checks report digest, and refuses overwrites" (fun () ->
                 withSandbox (fun sb ->

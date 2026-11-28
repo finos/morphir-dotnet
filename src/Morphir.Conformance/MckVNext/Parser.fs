@@ -1152,8 +1152,8 @@ module MckParser =
                         | Error errs -> errors.AddRange errs
                         | Ok parsed -> parsedFiles.Add parsed
 
-                    // Cross-file checks: unique case IDs, valid capability IDs in vocabulary, confined & existing --ref files
-                    let seenCases = Dictionary<string, string * int>(StringComparer.Ordinal)
+                    // Cross-file checks: case-insensitive unique case IDs (safe on case-insensitive filesystems), valid capability IDs in vocabulary, confined & existing --ref files
+                    let seenCases = Dictionary<string, string * int>(StringComparer.OrdinalIgnoreCase)
 
                     for file in parsedFiles do
                         for c in file.Cases do

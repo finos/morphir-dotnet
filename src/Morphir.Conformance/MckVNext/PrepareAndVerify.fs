@@ -343,15 +343,14 @@ module MckComparators =
             JObject inner
         | other -> other
 
-    let private tryNormalizeLiteralNode (value: IrJson) : IrJson =
-        match value with
-        | JObject fields ->
-            let withoutAttrs = fields |> List.filter (fun (k, _) -> k <> "attributes")
-
-            match withoutAttrs with
-            | [ "literal", lit ] -> lit
-            | _ -> JObject withoutAttrs
+    let private unwrapScalarPayload (v: IrJson) : IrJson =
+        match v with
+        | JObject [ "value", inner ] -> inner
         | other -> other
+
+    let private isWholeNumberLexeme (raw: string) : bool =
+        let s = raw.Trim()
+        not (s.Contains('.') || s.Contains('e') || s.Contains('E'))
 
     let rec private canonicalJsonOnly (value: IrJson) : IrJson =
         match value with
@@ -364,91 +363,120 @@ module MckComparators =
             )
         | other -> other
 
-    let rec private canonicalIr (isV3: bool) (value: IrJson) : IrJson =
-        match tryNormalizeV4Reference value with
-        | Some(fq, []) when not isV3 -> JString(normalizeIrFqName fq)
-        | Some(fq, args) when not isV3 ->
-            JObject
-                [
-                    "Reference",
-                    JObject
-                        [
-                            "args", JArray(args |> List.map (canonicalIr false))
-                            "fqname", JString(normalizeIrFqName fq)
-                        ]
-                ]
-        | _ ->
-            match value with
-            | JArray items -> JArray(items |> List.map (canonicalIr isV3))
-            | JObject members ->
-                let unwrapped =
-                    if not isV3 then
-                        tryUnwrapExpressionBody (JObject members)
-                    else
-                        JObject members
+    let private tryNormalizeV4Literal (value: IrJson) : IrJson option =
+        match value with
+        | JObject [ "Literal", payload ] ->
+            let unwrapped =
+                match payload with
+                | JObject fields ->
+                    let withoutAttrs = fields |> List.filter (fun (k, _) -> k <> "attributes")
 
+                    match withoutAttrs with
+                    | [ "literal", lit ] -> lit
+                    | _ -> JObject withoutAttrs
+                | other -> other
+
+            let normalized =
                 match unwrapped with
-                | JObject unwrappedMembers ->
-                    let normalized =
-                        unwrappedMembers
-                        |> List.map (fun (k, v) ->
-                            let cv =
-                                match isV3, k, v with
-                                | false, "outputType", _ ->
-                                    match v with
-                                    | JString s -> JString(normalizeIrFqName s)
-                                    | other -> canonicalIr isV3 other
-                                | false, "inputTypes", JArray [] -> JArray []
-                                | false, "inputTypes", JObject inputs ->
-                                    // Preserve v4 parameter order from document member order; never sort parameters alphabetically.
-                                    JArray(
-                                        inputs
-                                        |> List.map (fun (name, tpe) -> JArray [ JString name; canonicalIr isV3 tpe ])
-                                    )
-                                | false, "DocumentLiteral", _ ->
-                                    // Stop IR-specific rewrites at DocumentLiteral data boundaries.
-                                    canonicalJsonOnly v
-                                | false, "Literal", _ ->
-                                    match tryNormalizeLiteralNode v with
-                                    | JObject [ "DocumentLiteral", payload ] ->
-                                        JObject [ "DocumentLiteral", canonicalJsonOnly payload ]
-                                    | JObject fields ->
-                                        JObject(
-                                            fields
-                                            |> List.map (fun (lk, lv) ->
-                                                if lk = "DocumentLiteral" then
-                                                    lk, canonicalJsonOnly lv
-                                                else
-                                                    lk, canonicalIr isV3 lv)
-                                            |> List.sortWith (fun (a, _) (b, _) -> StringComparer.Ordinal.Compare(a, b))
+                | JBool b -> JBool b
+                | JString s -> JObject [ "Literal", JObject [ "StringLiteral", JString s ] ]
+                | JNumber raw ->
+                    let tag = if isWholeNumberLexeme raw then "WholeNumberLiteral" else "FloatLiteral"
+                    JObject [ "Literal", JObject [ tag, JNumber raw ] ]
+                | JObject [ "BoolLiteral", v ] ->
+                    match unwrapScalarPayload v with
+                    | JBool b -> JBool b
+                    | other -> JObject [ "Literal", JObject [ "BoolLiteral", other ] ]
+                | JObject [ "StringLiteral", v ] ->
+                    JObject [ "Literal", JObject [ "StringLiteral", unwrapScalarPayload v ] ]
+                | JObject [ "CharLiteral", v ] ->
+                    JObject [ "Literal", JObject [ "CharLiteral", unwrapScalarPayload v ] ]
+                | JObject [ ("WholeNumberLiteral" | "IntegerLiteral"), v ] ->
+                    JObject [ "Literal", JObject [ "WholeNumberLiteral", unwrapScalarPayload v ] ]
+                | JObject [ "FloatLiteral", v ] ->
+                    JObject [ "Literal", JObject [ "FloatLiteral", unwrapScalarPayload v ] ]
+                | JObject [ "DecimalLiteral", v ] ->
+                    JObject [ "Literal", JObject [ "DecimalLiteral", unwrapScalarPayload v ] ]
+                | JObject [ "DocumentLiteral", docPayload ] ->
+                    JObject [ "Literal", JObject [ "DocumentLiteral", canonicalJsonOnly docPayload ] ]
+                | other -> JObject [ "Literal", canonicalJsonOnly other ]
+
+            Some normalized
+        | _ -> None
+
+    let rec private canonicalIr (isV3: bool) (value: IrJson) : IrJson =
+        match (if not isV3 then tryNormalizeV4Literal value else None) with
+        | Some lit -> lit
+        | None ->
+            match tryNormalizeV4Reference value with
+            | Some(fq, []) when not isV3 -> JString(normalizeIrFqName fq)
+            | Some(fq, args) when not isV3 ->
+                JObject
+                    [
+                        "Reference",
+                        JObject
+                            [
+                                "args", JArray(args |> List.map (canonicalIr false))
+                                "fqname", JString(normalizeIrFqName fq)
+                            ]
+                    ]
+            | _ ->
+                match value with
+                | JArray items -> JArray(items |> List.map (canonicalIr isV3))
+                | JObject members ->
+                    let unwrapped =
+                        if not isV3 then
+                            tryUnwrapExpressionBody (JObject members)
+                        else
+                            JObject members
+
+                    match unwrapped with
+                    | JObject unwrappedMembers ->
+                        let normalized =
+                            unwrappedMembers
+                            |> List.map (fun (k, v) ->
+                                let cv =
+                                    match isV3, k, v with
+                                    | false, "outputType", _ ->
+                                        match v with
+                                        | JString s -> JString(normalizeIrFqName s)
+                                        | other -> canonicalIr isV3 other
+                                    | false, "inputTypes", JArray [] -> JArray []
+                                    | false, "inputTypes", JObject inputs ->
+                                        // Preserve v4 parameter order from document member order; never sort parameters alphabetically.
+                                        JArray(
+                                            inputs
+                                            |> List.map (fun (name, tpe) -> JArray [ JString name; canonicalIr isV3 tpe ])
                                         )
-                                    | other -> canonicalIr isV3 other
-                                | true, ("modules" | "types" | "values"), JArray entries when
-                                    entries
-                                    |> List.forall (function
-                                        | JArray [ _; _ ] -> true
-                                        | _ -> false)
-                                    ->
-                                    let sorted =
+                                    | false, "DocumentLiteral", _ ->
+                                        // Stop IR-specific rewrites at DocumentLiteral data boundaries.
+                                        canonicalJsonOnly v
+                                    | true, ("modules" | "types" | "values"), JArray entries when
                                         entries
-                                        |> List.map (canonicalIr isV3)
-                                        |> List.sortWith (fun a b ->
-                                            let keyOf e =
-                                                match e with
-                                                | JArray [ first; _ ] -> toJsonText false first
-                                                | other -> toJsonText false other
+                                        |> List.forall (function
+                                            | JArray [ _; _ ] -> true
+                                            | _ -> false)
+                                        ->
+                                        let sorted =
+                                            entries
+                                            |> List.map (canonicalIr isV3)
+                                            |> List.sortWith (fun a b ->
+                                                let keyOf e =
+                                                    match e with
+                                                    | JArray [ first; _ ] -> toJsonText false first
+                                                    | other -> toJsonText false other
 
-                                            StringComparer.Ordinal.Compare(keyOf a, keyOf b))
+                                                StringComparer.Ordinal.Compare(keyOf a, keyOf b))
 
-                                    JArray sorted
-                                | _ -> canonicalIr isV3 v
+                                        JArray sorted
+                                    | _ -> canonicalIr isV3 v
 
-                            k, cv)
-                        |> List.sortWith (fun (a, _) (b, _) -> StringComparer.Ordinal.Compare(a, b))
+                                k, cv)
+                            |> List.sortWith (fun (a, _) (b, _) -> StringComparer.Ordinal.Compare(a, b))
 
-                    JObject normalized
-                | other -> canonicalIr isV3 other
-            | other -> other
+                        JObject normalized
+                    | other -> canonicalIr isV3 other
+                | other -> other
 
     let rec private firstIrDiff (path: string) (left: IrJson) (right: IrJson) : string option =
         match left, right with
