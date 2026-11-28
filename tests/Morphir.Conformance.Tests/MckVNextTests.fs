@@ -10,6 +10,9 @@ open Expecto
 open Morphir.Conformance.MckVNext
 open Morphir.Conformance.WasmHost
 open Morphir.Conformance.Tests.GuestKitFakeGuest
+open Morphir.IR
+open Morphir.IR.Classic
+open Morphir.Json.Classic
 open Morphir.TestSupport
 open Morphir.TestSupport.Fixtures
 
@@ -562,27 +565,91 @@ let prepareVerifyAndRenderTests =
                 Expect.isOk (MckComparators.compareIrSemantic (Some "3") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.0]""") (Encoding.UTF8.GetBytes """["FloatLiteral", 1]""")) "IR v3 FloatLiteral 1.0 equals 1"
                 Expect.isError (MckComparators.compareIrSemantic (Some "3") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.0]""") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.5]""")) "IR v3 FloatLiteral 1.0 differs from 1.5"
 
-                // Derive two-dependency v3 Libraries from FixtureCatalog.Models.V3DailyRate by inserting two dependencies in opposite order
-                let v3CatalogNode = System.Text.Json.Nodes.JsonNode.Parse(FixtureCatalog.ReadBytes FixtureCatalog.Models.V3DailyRate)
-                let v3Dist1 = v3CatalogNode.DeepClone()
-                let v3Dist2 = v3CatalogNode.DeepClone()
-                let depA () = System.Text.Json.Nodes.JsonNode.Parse """[[["dep"],["alpha"]],{"modules":[]}]"""
-                let depB () = System.Text.Json.Nodes.JsonNode.Parse """[[["dep"],["beta"]],{"modules":[]}]"""
-                let distArr1 = v3Dist1["distribution"].AsArray()
-                let deps1 = distArr1[2].AsArray()
-                deps1.Add(depA ())
-                deps1.Add(depB ())
-                let distArr2 = v3Dist2["distribution"].AsArray()
-                let deps2 = distArr2[2].AsArray()
-                deps2.Add(depB ())
-                deps2.Add(depA ())
+                // Derive two-dependency v3 Libraries from FixtureCatalog.Models.V3DailyRate via ClassicJson + ClassicJsonWriter (no handwritten IR JSON)
+                use v3DailyDoc = JsonDocument.Parse(FixtureCatalog.ReadBytes FixtureCatalog.Models.V3DailyRate)
+
+                let baseClassicDist =
+                    match ClassicJson.readDistribution v3DailyDoc.RootElement with
+                    | Ok doc -> doc.Distribution
+                    | Error err -> failtest $"Failed to read V3DailyRate: {err}"
+
+                let withTwoDeps =
+                    match baseClassicDist with
+                    | Distribution.Library(pkgName, _, pkgDef) ->
+                        let depAlpha = PackageName(Path [ Name [ "dep" ]; Name [ "alpha" ] ])
+                        let depBeta = PackageName(Path [ Name [ "dep" ]; Name [ "beta" ] ])
+                        let emptySpec: Package.PackageSpecification<JsonElement> = { Modules = Map.empty }
+                        Distribution.Library(pkgName, Map.ofList [ depAlpha, emptySpec; depBeta, emptySpec ], pkgDef)
+                    | other -> failtest $"Expected Library distribution, got {other}"
+
+                let v3WrittenBytes =
+                    match ClassicJsonWriter.writeJsonAttributes ClassicWireProfile.v3 false withTwoDeps with
+                    | Ok bytes -> bytes
+                    | Error err -> failtest $"ClassicJsonWriter failed: {err}"
+
+                let v3SwappedNode = System.Text.Json.Nodes.JsonNode.Parse(v3WrittenBytes)
+                let distArr = v3SwappedNode["distribution"].AsArray()
+                let depsArr = distArr[2].AsArray()
+                let firstDep = depsArr[0].DeepClone()
+                depsArr.RemoveAt 0
+                depsArr.Add firstDep
 
                 Expect.isOk
                     (MckComparators.compareIrSemantic
                         (Some "3")
-                        (Encoding.UTF8.GetBytes(v3Dist1.ToJsonString()))
-                        (Encoding.UTF8.GetBytes(v3Dist2.ToJsonString())))
+                        v3WrittenBytes
+                        (Encoding.UTF8.GetBytes(v3SwappedNode.ToJsonString())))
                     "IR v3 Library dependencies compare independently of wire order"
+
+                // Classic v3 node attributes use JSON-only canonicalization and MUST preserve nested array order (even under a "values" property)
+                use attrDoc1 = JsonDocument.Parse """{"values":[["x",1],["y",2]]}"""
+                use attrDoc2 = JsonDocument.Parse """{"values":[["y",2],["x",1]]}"""
+                let attrEl1 = attrDoc1.RootElement.Clone()
+                let attrEl2 = attrDoc2.RootElement.Clone()
+
+                let writeWithAttr attrEl =
+                    let mapped = Attributes.mapDistribution (fun _ -> attrEl) (fun _ -> attrEl) baseClassicDist
+
+                    match ClassicJsonWriter.writeJsonAttributes ClassicWireProfile.v3 false mapped with
+                    | Ok bytes -> bytes
+                    | Error err -> failtest $"ClassicJsonWriter failed: {err}"
+
+                Expect.isError
+                    (MckComparators.compareIrSemantic (Some "3") (writeWithAttr attrEl1) (writeWithAttr attrEl2))
+                    "classic attributes must preserve array order under 'values' key"
+
+                // Standalone v4 naming nodes (Name, Path, FQName, QName) normalize canonical strings vs legacy arrays when node kind is declared
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Name") (Encoding.UTF8.GetBytes "\"foo-bar\"") (Encoding.UTF8.GetBytes """["foo","bar"]"""))
+                    "v4 Name canonical string matches legacy word array"
+
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Name") (Encoding.UTF8.GetBytes "\"value-in-USD\"") (Encoding.UTF8.GetBytes """["value","in","u","s","d"]"""))
+                    "v4 Name initialism string matches legacy word array"
+
+                Expect.isError
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Name") (Encoding.UTF8.GetBytes "\"foo-bar\"") (Encoding.UTF8.GetBytes "\"bar-foo\""))
+                    "v4 Name detects distinct names"
+
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Path") (Encoding.UTF8.GetBytes "\"morphir/SDK\"") (Encoding.UTF8.GetBytes """[["morphir"],["s","d","k"]]"""))
+                    "v4 Path canonical string matches legacy array"
+
+                Expect.isError
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Path") (Encoding.UTF8.GetBytes "\"morphir/SDK\"") (Encoding.UTF8.GetBytes "\"morphir/sdk\""))
+                    "v4 Path distinguishes SDK initialism from sdk word"
+
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "FQName") (Encoding.UTF8.GetBytes "\"morphir/SDK:list#map\"") (Encoding.UTF8.GetBytes """[[["morphir"],["s","d","k"]],[["list"]],["map"]]"""))
+                    "v4 FQName canonical string matches legacy [pkg, mod, name] array"
+
+                Expect.isError
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "FQName") (Encoding.UTF8.GetBytes "\"morphir/SDK:list#map\"") (Encoding.UTF8.GetBytes "\"morphir/SDK:list#filter\""))
+                    "v4 FQName detects distinct local names"
+
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "QName") (Encoding.UTF8.GetBytes "\"list#map\"") (Encoding.UTF8.GetBytes """[[["list"]],["map"]]"""))
+                    "v4 QName canonical string matches legacy [mod, name] array"
 
                 // v4 inputTypes must preserve parameter order (x, y != y, x), while empty [] equals empty {}
                 let paramsXY = Encoding.UTF8.GetBytes """{"inputTypes":{"x":"morphir/SDK:basics#int","y":"morphir/SDK:basics#bool"}}"""

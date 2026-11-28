@@ -10,6 +10,7 @@ open System.Numerics
 open System.Text
 open System.Text.Json
 open Morphir.Ion
+open Morphir.IR
 open Morphir.Json.Classic
 open Morphir.Json.V4
 
@@ -608,6 +609,96 @@ module MckComparators =
         | _ when left = right -> None
         | _ -> Some $"at {path}: expected {toJsonText false left}, found {toJsonText false right}"
 
+    let private readV4Name (element: JsonElement) : Result<Name, string> =
+        match element.ValueKind with
+        | JsonValueKind.String ->
+            match element.GetString() with
+            | null -> Error "Expected a name string."
+            | s -> CanonicalNames.parseName s
+        | JsonValueKind.Array ->
+            let rec readWords acc (items: JsonElement list) =
+                match items with
+                | [] -> CanonicalNames.parseLegacyName (List.rev acc)
+                | item :: rest ->
+                    if item.ValueKind <> JsonValueKind.String then
+                        Error "Expected a string word in legacy name array."
+                    else
+                        match item.GetString() with
+                        | null -> Error "Expected a string word in legacy name array."
+                        | w -> readWords (w :: acc) rest
+
+            readWords [] [ for item in element.EnumerateArray() -> item ]
+        | _ -> Error "Expected a canonical name string or legacy word array."
+
+    let private readV4Path (element: JsonElement) : Result<Path, string> =
+        match element.ValueKind with
+        | JsonValueKind.String ->
+            match element.GetString() with
+            | null -> Error "Expected a path string."
+            | s -> CanonicalNames.parsePath s
+        | JsonValueKind.Array ->
+            let rec readNames acc (items: JsonElement list) =
+                match items with
+                | [] ->
+                    match List.rev acc with
+                    | [] -> Error "A path needs at least one name."
+                    | names -> Ok(Path names)
+                | item :: rest ->
+                    match readV4Name item with
+                    | Ok n -> readNames (n :: acc) rest
+                    | Error msg -> Error msg
+
+            readNames [] [ for item in element.EnumerateArray() -> item ]
+        | _ -> Error "Expected a canonical path string or legacy name array."
+
+    let private readV4FQName (element: JsonElement) : Result<FQName, string> =
+        match element.ValueKind with
+        | JsonValueKind.String ->
+            match element.GetString() with
+            | null -> Error "Expected an FQName string."
+            | s -> CanonicalNames.parseFQName s
+        | JsonValueKind.Array ->
+            match [ for item in element.EnumerateArray() -> item ] with
+            | [ pkgEl; modEl; nameEl ] ->
+                match readV4Path pkgEl, readV4Path modEl, readV4Name nameEl with
+                | Ok pkg, Ok modPath, Ok local ->
+                    Ok
+                        {
+                            PackagePath = PackageName pkg
+                            ModulePath = ModulePath modPath
+                            LocalName = local
+                        }
+                | Error e, _, _
+                | _, Error e, _
+                | _, _, Error e -> Error e
+            | _ -> Error "A legacy FQName is [package, module, name]."
+        | _ -> Error "Expected a canonical FQName string or legacy [package, module, name] array."
+
+    let private readV4QName (element: JsonElement) : Result<Path * Name, string> =
+        match element.ValueKind with
+        | JsonValueKind.String ->
+            match element.GetString() with
+            | null -> Error "Expected a QName string."
+            | s ->
+                let hash = s.IndexOf '#'
+
+                if hash <= 0 || s.LastIndexOf '#' <> hash || s.Contains ':' then
+                    Error $"The QName '{s}' must have the form module#name."
+                else
+                    match CanonicalNames.parsePath (s.Substring(0, hash)), CanonicalNames.parseName (s.Substring(hash + 1)) with
+                    | Ok modPath, Ok local -> Ok(modPath, local)
+                    | Error e, _
+                    | _, Error e -> Error e
+        | JsonValueKind.Array ->
+            match [ for item in element.EnumerateArray() -> item ] with
+            | [ modEl; nameEl ] ->
+                match readV4Path modEl, readV4Name nameEl with
+                | Ok modPath, Ok local -> Ok(modPath, local)
+                | Error e, _
+                | _, Error e -> Error e
+            | _ -> Error "A legacy QName is [module, name]."
+        | _ -> Error "Expected a canonical QName string or legacy [module, name] array."
+
     let private tryCompareV4Typed (nodeKind: string option) (expRoot: JsonElement) (actRoot: JsonElement) : Result<unit, string> option =
         let formatCanonical (write: 'a -> Result<byte array, V4WriteError>) (fallback: JsonElement) (v: 'a) =
             match write v with
@@ -622,6 +713,18 @@ module MckComparators =
                 let actText = formatCanonical write actRoot act
                 Error(boundDiff (lineDiff expText actText))
 
+        let compareNamedStrict label read format =
+            match read expRoot with
+            | Ok expVal ->
+                match read actRoot with
+                | Ok actVal ->
+                    if expVal = actVal then
+                        Some(Ok())
+                    else
+                        Some(Error(boundDiff (lineDiff (format expVal) (format actVal))))
+                | Error err -> Some(Error $"Actual IR v4 {label} is invalid: {err}")
+            | Error _ -> None
+
         let compareStrict label read write =
             match read expRoot with
             | Ok expVal ->
@@ -635,7 +738,36 @@ module MckComparators =
             | Ok expVal, Ok actVal -> Some(comparePair write expVal actVal)
             | _ -> None
 
-        match nodeKind |> Option.map (fun s -> s.Trim().ToLowerInvariant()) with
+        let inferredNamingKind (el: JsonElement) =
+            match el.ValueKind with
+            | JsonValueKind.String ->
+                let s = el.GetString() |> Option.ofObj |> Option.defaultValue ""
+
+                if s.Contains ':' && s.Contains '#' then "fqname"
+                elif s.Contains '#' then "qname"
+                elif s.Contains '/' then "path"
+                else "name"
+            | JsonValueKind.Array ->
+                let items = [ for item in el.EnumerateArray() -> item ]
+
+                if items.Length = 3 && items[0].ValueKind = JsonValueKind.Array && items[1].ValueKind = JsonValueKind.Array then
+                    "fqname"
+                elif items.Length = 2 && items[0].ValueKind = JsonValueKind.Array && (items[1].ValueKind = JsonValueKind.String || items[1].ValueKind = JsonValueKind.Array) then
+                    match readV4QName el with
+                    | Ok _ -> "qname"
+                    | Error _ -> "path"
+                elif items |> List.exists (fun i -> i.ValueKind = JsonValueKind.Array) then
+                    "path"
+                else
+                    "name"
+            | _ -> "name"
+
+        let effectiveKind =
+            match nodeKind |> Option.map (fun s -> s.Trim().ToLowerInvariant()) with
+            | Some "naming" -> Some(inferredNamingKind expRoot)
+            | other -> other
+
+        match effectiveKind with
         | Some("distribution" | "document" | "library" | "specs" | "package") ->
             compareStrict "distribution" V4Json.readDistribution (fun (d: V4Document) -> V4JsonWriter.writeDistribution true d.Distribution)
         | Some "type" ->
@@ -644,6 +776,14 @@ module MckComparators =
             compareStrict "Value" V4Json.readValue (V4JsonWriter.writeValue true)
         | Some "pattern" ->
             compareStrict "Pattern" V4Json.readPattern (V4JsonWriter.writePattern true)
+        | Some "name" ->
+            compareNamedStrict "Name" readV4Name CanonicalNames.nameToString
+        | Some("path" | "packagename" | "modulename" | "modulepath") ->
+            compareNamedStrict "Path" readV4Path CanonicalNames.pathToString
+        | Some "fqname" ->
+            compareNamedStrict "FQName" readV4FQName CanonicalNames.fqNameToString
+        | Some "qname" ->
+            compareNamedStrict "QName" readV4QName (fun (m, n) -> $"{CanonicalNames.pathToString m}#{CanonicalNames.nameToString n}")
         | Some _ ->
             compareStrict "distribution" V4Json.readDistribution (fun (d: V4Document) -> V4JsonWriter.writeDistribution true d.Distribution)
         | None ->
@@ -676,7 +816,7 @@ module MckComparators =
             | JObject members -> JObject(members |> List.map (fun (k, mv) -> k, normNums mv))
             | other -> other
 
-        el |> ofJsonElement |> canonicalIr true |> normNums
+        el |> ofJsonElement |> canonicalJsonOnly |> normNums
 
     let private tryCompareV3Typed (expRoot: JsonElement) (actRoot: JsonElement) : Result<unit, string> option =
         match ClassicJson.readDistribution expRoot with
@@ -1160,6 +1300,7 @@ module MckWorkspace =
                                                             if cap.Value.EndsWith(".single.value", StringComparison.Ordinal) then Some "Value"
                                                             elif cap.Value.EndsWith(".single.type", StringComparison.Ordinal) then Some "Type"
                                                             elif cap.Value.EndsWith(".single.pattern", StringComparison.Ordinal) then Some "Pattern"
+                                                            elif cap.Value.EndsWith(".single.name", StringComparison.Ordinal) then Some "Naming"
                                                             elif cap.Value.EndsWith(".single.distribution", StringComparison.Ordinal) then Some "Distribution"
                                                             else None)
                                                         |> List.distinct
