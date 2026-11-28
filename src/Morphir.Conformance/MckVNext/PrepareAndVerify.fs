@@ -725,6 +725,15 @@ module MckComparators =
                 | Error err -> Some(Error $"Actual IR v4 {label} is invalid: {err}")
             | Error _ -> None
 
+        let compareNamedIfBothDecode read format =
+            match read expRoot, read actRoot with
+            | Ok expVal, Ok actVal ->
+                if expVal = actVal then
+                    Some(Ok())
+                else
+                    Some(Error(boundDiff (lineDiff (format expVal) (format actVal))))
+            | _ -> None
+
         let compareStrict label read write =
             match read expRoot with
             | Ok expVal ->
@@ -738,36 +747,7 @@ module MckComparators =
             | Ok expVal, Ok actVal -> Some(comparePair write expVal actVal)
             | _ -> None
 
-        let inferredNamingKind (el: JsonElement) =
-            match el.ValueKind with
-            | JsonValueKind.String ->
-                let s = el.GetString() |> Option.ofObj |> Option.defaultValue ""
-
-                if s.Contains ':' && s.Contains '#' then "fqname"
-                elif s.Contains '#' then "qname"
-                elif s.Contains '/' then "path"
-                else "name"
-            | JsonValueKind.Array ->
-                let items = [ for item in el.EnumerateArray() -> item ]
-
-                if items.Length = 3 && items[0].ValueKind = JsonValueKind.Array && items[1].ValueKind = JsonValueKind.Array then
-                    "fqname"
-                elif items.Length = 2 && items[0].ValueKind = JsonValueKind.Array && (items[1].ValueKind = JsonValueKind.String || items[1].ValueKind = JsonValueKind.Array) then
-                    match readV4QName el with
-                    | Ok _ -> "qname"
-                    | Error _ -> "path"
-                elif items |> List.exists (fun i -> i.ValueKind = JsonValueKind.Array) then
-                    "path"
-                else
-                    "name"
-            | _ -> "name"
-
-        let effectiveKind =
-            match nodeKind |> Option.map (fun s -> s.Trim().ToLowerInvariant()) with
-            | Some "naming" -> Some(inferredNamingKind expRoot)
-            | other -> other
-
-        match effectiveKind with
+        match nodeKind |> Option.map (fun s -> s.Trim().ToLowerInvariant()) with
         | Some("distribution" | "document" | "library" | "specs" | "package") ->
             compareStrict "distribution" V4Json.readDistribution (fun (d: V4Document) -> V4JsonWriter.writeDistribution true d.Distribution)
         | Some "type" ->
@@ -784,6 +764,36 @@ module MckComparators =
             compareNamedStrict "FQName" readV4FQName CanonicalNames.fqNameToString
         | Some "qname" ->
             compareNamedStrict "QName" readV4QName (fun (m, n) -> $"{CanonicalNames.pathToString m}#{CanonicalNames.nameToString n}")
+        | Some "naming" ->
+            // Inferred from `.single.name` without an explicit Meta.Node subtype (Name, Path, FQName, QName):
+            // evaluate every naming reader that decodes both sides so single-segment paths like `"foo"` vs `[["foo"]]`
+            // are resolved by compatible naming readers rather than punctuation alone.
+            let namingResults =
+                [
+                    compareNamedIfBothDecode readV4FQName CanonicalNames.fqNameToString
+                    compareNamedIfBothDecode readV4QName (fun (m, n) -> $"{CanonicalNames.pathToString m}#{CanonicalNames.nameToString n}")
+                    compareNamedIfBothDecode readV4Path CanonicalNames.pathToString
+                    compareNamedIfBothDecode readV4Name CanonicalNames.nameToString
+                ]
+                |> List.choose id
+
+            match namingResults with
+            | [] ->
+                let expIsNaming =
+                    Result.isOk (readV4FQName expRoot)
+                    || Result.isOk (readV4QName expRoot)
+                    || Result.isOk (readV4Path expRoot)
+                    || Result.isOk (readV4Name expRoot)
+
+                if expIsNaming then
+                    Some(Error "Actual IR v4 naming node is invalid for the expected naming kind.")
+                else
+                    None
+            | results ->
+                if results |> List.exists Result.isOk then
+                    Some(Ok())
+                else
+                    Some results.Head
         | Some _ ->
             compareStrict "distribution" V4Json.readDistribution (fun (d: V4Document) -> V4JsonWriter.writeDistribution true d.Distribution)
         | None ->

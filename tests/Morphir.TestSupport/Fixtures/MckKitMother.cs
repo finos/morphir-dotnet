@@ -1,6 +1,7 @@
 // Copyright 2026 FINOS
 // SPDX-License-Identifier: Apache-2.0
 using System.Text;
+using System.Text.Json.Nodes;
 
 namespace Morphir.TestSupport.Fixtures;
 
@@ -446,5 +447,161 @@ public static class MckKitMother
         var inc = string.Join(", ", include.Select(c => $"\"{c}\""));
         var exc = string.Join(", ", (exclude ?? []).Select(c => $"\"{c}\""));
         return $"#:schema {schemaUrl}\ninclude = [{inc}]\nexclude = [{exc}]\n";
+    }
+
+    /// <summary>Renders a JSON claims document pinned to <paramref name="schemaUrl"/>.</summary>
+    public static string ClaimsJson(string schemaUrl, IReadOnlyList<string> include, IReadOnlyList<string>? exclude = null)
+    {
+        var doc = new JsonObject
+        {
+            ["$schema"] = schemaUrl,
+            ["include"] = new JsonArray(include.Select(c => JsonValue.Create(c)).ToArray<JsonNode?>()),
+            ["exclude"] = new JsonArray((exclude ?? []).Select(c => JsonValue.Create(c)).ToArray<JsonNode?>()),
+        };
+        return doc.ToJsonString();
+    }
+}
+
+/// <summary>
+/// Named object-mother MEP <c>describe</c> response documents built programmatically for capability projection tests.
+/// </summary>
+public static class MepDescribeMother
+{
+    /// <summary>MEP 0.2 draft.1 describe payload advertising JSON model transport and full frontend type lowering.</summary>
+    public static string Draft1FrontendTypesOnly() =>
+        Build(
+            protocolVersions: ["0.2.0-draft.1"],
+            capabilities: new JsonObject
+            {
+                ["modelTransport"] = new JsonArray(
+                    TransportEntry("compileModel", "morphir-json", "4.0.0")),
+                ["frontend"] = new JsonObject
+                {
+                    ["lowers"] = new JsonObject
+                    {
+                        ["types"] = FeatureSupport("full"),
+                        ["values"] = FeatureSupport("none"),
+                    },
+                },
+            });
+
+    /// <summary>Dual-protocol (0.1 + 0.2 draft.1) describe payload with JSON/Ion transport, model access, partial frontend types, and backend values.</summary>
+    public static string DualProtocolPartialFrontendAndBackend() =>
+        Build(
+            protocolVersions: ["0.1", "0.2.0-draft.1"],
+            capabilities: new JsonObject
+            {
+                ["modelTransport"] = new JsonArray(
+                    TransportEntry("compileModel", "morphir-json", "4.0.0"),
+                    TransportEntry("compileModel", "morphir-ion", "4.0.0")),
+                ["modelAccess"] = new JsonObject { ["supported"] = true },
+                ["frontend"] = new JsonObject
+                {
+                    ["lowers"] = new JsonObject
+                    {
+                        ["types"] = FeatureSupport("partial", without: ["variables"]),
+                        ["values"] = FeatureSupport("full"),
+                    },
+                },
+                ["backend"] = new JsonObject
+                {
+                    ["accepts"] = new JsonObject
+                    {
+                        ["values"] = FeatureSupport("full"),
+                    },
+                },
+            });
+
+    /// <summary>Wire-accurate MEP 0.2 draft.2 describe payload with <c>ModelTransportSupport.tuples</c> (including <c>ion-binary</c>) and <c>ModelAccessSupport.tuples</c>.</summary>
+    public static string WireDraft2TransportAndAccessTuples() =>
+        Build(
+            protocolVersions: ["0.2.0-draft.2", "0.2.0-draft.1"],
+            claimsVersion: "0.1.0-draft.2",
+            capabilities: new JsonObject
+            {
+                ["modelTransport"] = new JsonObject
+                {
+                    ["tuples"] = new JsonArray(
+                        WireTransportTuple("morphir.frontend.compileModel", "morphir-json"),
+                        WireTransportTuple("morphir.backend.generateModel", "ion-binary")),
+                    ["limits"] = new JsonObject
+                    {
+                        ["maxEncodedBytes"] = 1048576,
+                        ["maxDecodedBytes"] = 524288,
+                        ["maxDepth"] = 64,
+                        ["maxNodes"] = 10000,
+                    },
+                    ["guarantees"] = new JsonArray(),
+                },
+                ["modelAccess"] = new JsonObject
+                {
+                    ["tuples"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["protocolVersion"] = "0.2.0-draft.2",
+                            ["accessVersion"] = "0.1.0-draft.1",
+                            ["operation"] = "morphir.backend.generateModel",
+                            ["irVersion"] = "4.0.0",
+                            ["profile"] = "morphir-ir",
+                            ["codec"] = "morphir-json",
+                            ["layout"] = "document-tree",
+                            ["contextualEncoding"] = "plain",
+                        }),
+                    ["limits"] = new JsonObject { ["maxFrameBytes"] = 32768 },
+                },
+            });
+
+    /// <summary>Wire-accurate MEP 0.2 draft.2 describe payload with empty <c>modelTransport.tuples</c> and <c>modelAccess.tuples</c>.</summary>
+    public static string WireDraft2EmptyTuples() =>
+        Build(
+            protocolVersions: ["0.2.0-draft.2"],
+            capabilities: new JsonObject
+            {
+                ["modelTransport"] = new JsonObject
+                {
+                    ["tuples"] = new JsonArray(),
+                    ["limits"] = new JsonObject { ["maxEncodedBytes"] = 1 },
+                },
+                ["modelAccess"] = new JsonObject
+                {
+                    ["tuples"] = new JsonArray(),
+                    ["limits"] = new JsonObject { ["maxFrameBytes"] = 1 },
+                },
+            });
+
+    private static string Build(IReadOnlyList<string> protocolVersions, JsonObject capabilities, string? claimsVersion = null)
+    {
+        var root = new JsonObject();
+        if (claimsVersion is not null)
+            root["claimsVersion"] = claimsVersion;
+        root["protocolVersions"] = new JsonArray(protocolVersions.Select(v => JsonValue.Create(v)).ToArray<JsonNode?>());
+        root["capabilities"] = capabilities;
+        return root.ToJsonString();
+    }
+
+    private static JsonObject TransportEntry(string operation, string codec, string irVersion) =>
+        new()
+        {
+            ["operation"] = operation,
+            ["codec"] = codec,
+            ["irVersion"] = irVersion,
+        };
+
+    private static JsonObject WireTransportTuple(string operation, string codec) =>
+        new()
+        {
+            ["operation"] = operation,
+            ["profile"] = "morphir-ir",
+            ["codec"] = codec,
+            ["envelopeVersion"] = "0.1.0-draft.1",
+            ["irVersion"] = "4.0.0",
+        };
+
+    private static JsonObject FeatureSupport(string support, IReadOnlyList<string>? without = null)
+    {
+        var obj = new JsonObject { ["support"] = support };
+        if (without is { Count: > 0 })
+            obj["without"] = new JsonArray(without.Select(w => JsonValue.Create(w)).ToArray<JsonNode?>());
+        return obj;
     }
 }

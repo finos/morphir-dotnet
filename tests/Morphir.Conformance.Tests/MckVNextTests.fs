@@ -286,23 +286,7 @@ let capabilityTests =
                     "partial required not claimed")
 
             testCase "projects MEP describe vectors deterministically" (fun () ->
-                let v1Json =
-                    """{
-                      "protocolVersions": ["0.2.0-draft.1"],
-                      "capabilities": {
-                        "modelTransport": [
-                          { "operation": "compileModel", "codec": "morphir-json", "irVersion": "4.0.0" }
-                        ],
-                        "frontend": {
-                          "lowers": {
-                            "types": { "support": "full" },
-                            "values": { "support": "none" }
-                          }
-                        }
-                      }
-                    }"""
-
-                use doc1 = JsonDocument.Parse v1Json
+                use doc1 = JsonDocument.Parse(MepDescribeMother.Draft1FrontendTypesOnly())
 
                 match CapabilityResolution.projectMepDescribe doc1.RootElement with
                 | Error msg -> failtest msg
@@ -314,30 +298,7 @@ let capabilityTests =
 
                     Expect.equal claims.Exclude [] "vector 1 excludes"
 
-                let v2Json =
-                    """{
-                      "protocolVersions": ["0.1", "0.2.0-draft.1"],
-                      "capabilities": {
-                        "modelTransport": [
-                          { "operation": "compileModel", "codec": "morphir-json", "irVersion": "4.0.0" },
-                          { "operation": "compileModel", "codec": "morphir-ion", "irVersion": "4.0.0" }
-                        ],
-                        "modelAccess": { "supported": true },
-                        "frontend": {
-                          "lowers": {
-                            "types": { "support": "partial", "without": ["variables"] },
-                            "values": { "support": "full" }
-                          }
-                        },
-                        "backend": {
-                          "accepts": {
-                            "values": { "support": "full" }
-                          }
-                        }
-                      }
-                    }"""
-
-                use doc2 = JsonDocument.Parse v2Json
+                use doc2 = JsonDocument.Parse(MepDescribeMother.DualProtocolPartialFrontendAndBackend())
 
                 match CapabilityResolution.projectMepDescribe doc2.RootElement with
                 | Error msg -> failtest msg
@@ -362,29 +323,7 @@ let capabilityTests =
                         "vector 2 excludes"
 
                 // Wire-accurate MEP ModelTransportSupport + ModelAccessSupport objects with `tuples` and `limits`
-                let wireMepJson =
-                    """{
-                      "claimsVersion": "0.1.0-draft.2",
-                      "protocolVersions": ["0.2.0-draft.2", "0.2.0-draft.1"],
-                      "capabilities": {
-                        "modelTransport": {
-                          "tuples": [
-                            { "operation": "morphir.frontend.compileModel", "profile": "morphir-ir", "codec": "morphir-json", "envelopeVersion": "0.1.0-draft.1", "irVersion": "4.0.0" },
-                            { "operation": "morphir.backend.generateModel", "profile": "morphir-ir", "codec": "ion-binary", "envelopeVersion": "0.1.0-draft.1", "irVersion": "4.0.0" }
-                          ],
-                          "limits": { "maxEncodedBytes": 1048576, "maxDecodedBytes": 524288, "maxDepth": 64, "maxNodes": 10000 },
-                          "guarantees": []
-                        },
-                        "modelAccess": {
-                          "tuples": [
-                            { "protocolVersion": "0.2.0-draft.2", "accessVersion": "0.1.0-draft.1", "operation": "morphir.backend.generateModel", "irVersion": "4.0.0", "profile": "morphir-ir", "codec": "morphir-json", "layout": "document-tree", "contextualEncoding": "plain" }
-                          ],
-                          "limits": { "maxFrameBytes": 32768 }
-                        }
-                      }
-                    }"""
-
-                use wireDoc = JsonDocument.Parse wireMepJson
+                use wireDoc = JsonDocument.Parse(MepDescribeMother.WireDraft2TransportAndAccessTuples())
 
                 match CapabilityResolution.projectMepDescribe wireDoc.RootElement with
                 | Error msg -> failtest msg
@@ -400,16 +339,7 @@ let capabilityTests =
                         "wire MEP support objects project transport and access claims"
 
                 // Empty modelAccess.tuples must NOT project mep.0_2.model-access
-                let emptyTuplesJson =
-                    """{
-                      "protocolVersions": ["0.2.0-draft.2"],
-                      "capabilities": {
-                        "modelTransport": { "tuples": [], "limits": { "maxEncodedBytes": 1 } },
-                        "modelAccess": { "tuples": [], "limits": { "maxFrameBytes": 1 } }
-                      }
-                    }"""
-
-                use emptyDoc = JsonDocument.Parse emptyTuplesJson
+                use emptyDoc = JsonDocument.Parse(MepDescribeMother.WireDraft2EmptyTuples())
 
                 match CapabilityResolution.projectMepDescribe emptyDoc.RootElement with
                 | Error msg -> failtest msg
@@ -423,11 +353,11 @@ let capabilityTests =
             <| testCase "enforces exact prerelease schema URL on claims files" (fun () ->
                 withSandbox (fun sb ->
                     let badJson = Path.Combine(sb.Root, "bad.json")
-                    File.WriteAllText(badJson, """{"$schema":"https://morphir.finos.org/schemas/mck/0.1.0-preview.2/claims.schema.json","include":[],"exclude":[]}""")
+                    File.WriteAllText(badJson, MckKitMother.ClaimsJson("https://morphir.finos.org/schemas/mck/0.1.0-preview.2/claims.schema.json", [||]))
                     Expect.isError (CapabilityResolution.parseClaimsFile badJson) "rejects preview.2"
 
                     let goodToml = Path.Combine(sb.Root, "good.toml")
-                    File.WriteAllText(goodToml, $"#:schema {MckContract.ClaimsSchemaUrl}\ninclude = [\"ir.codec.v4.json\"]\nexclude = []\n")
+                    File.WriteAllText(goodToml, MckKitMother.ClaimsToml(MckContract.ClaimsSchemaUrl, [| "ir.codec.v4.json" |]))
 
                     match CapabilityResolution.parseClaimsFile goodToml with
                     | Ok c -> Expect.equal c.Include.Length 1 "parses TOML claims"
@@ -498,7 +428,7 @@ let prepareVerifyAndRenderTests =
 
                     let workDir = Path.Combine(sb.Root, "work")
                     Directory.CreateDirectory(Path.Combine(workDir, "actual", "c1")) |> ignore
-                    File.WriteAllText(Path.Combine(workDir, "actual", "c1", "out.json"), """{"Variable":"x"}""")
+                    File.WriteAllBytes(Path.Combine(workDir, "actual", "c1", "out.json"), V4IrNodeMother.taggedVariable "x")
 
                     // 1. Passing + under-claim probe on c2
                     let passRecords =
@@ -554,7 +484,7 @@ let prepareVerifyAndRenderTests =
                     if not (OperatingSystem.IsWindows()) then
                         let outsideDir = Path.Combine(sb.Root, "outside-secret")
                         Directory.CreateDirectory outsideDir |> ignore
-                        File.WriteAllText(Path.Combine(outsideDir, "out.json"), """{"Variable":"x"}""")
+                        File.WriteAllBytes(Path.Combine(outsideDir, "out.json"), V4IrNodeMother.taggedVariable "x")
                         let linkDir = Path.Combine(workDir, "actual", "link")
                         Directory.CreateSymbolicLink(linkDir, outsideDir) |> ignore
 
@@ -740,6 +670,23 @@ let prepareVerifyAndRenderTests =
                 Expect.isOk
                     (MckComparators.compareIrSemanticForNode (Some "4") (Some "QName") (Encoding.UTF8.GetBytes "\"list#map\"") (Encoding.UTF8.GetBytes """[[["list"]],["map"]]"""))
                     "v4 QName canonical string matches legacy [mod, name] array"
+
+                // Inferred Naming mode (.single.name without explicit Meta.Node) handles single-segment paths like "foo" vs [["foo"]]
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Naming") (Encoding.UTF8.GetBytes "\"foo\"") (Encoding.UTF8.GetBytes """[["foo"]]"""))
+                    "inferred Naming accepts single-segment Path string vs legacy nested array"
+
+                Expect.isError
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Naming") (Encoding.UTF8.GetBytes "\"foo\"") (Encoding.UTF8.GetBytes """[["bar"]]"""))
+                    "inferred Naming rejects distinct single-segment Path"
+
+                Expect.isOk
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Naming") (Encoding.UTF8.GetBytes "\"foo-bar\"") (Encoding.UTF8.GetBytes """["foo","bar"]"""))
+                    "inferred Naming accepts canonical Name string vs legacy word array"
+
+                Expect.isError
+                    (MckComparators.compareIrSemanticForNode (Some "4") (Some "Path") (Encoding.UTF8.GetBytes "\"foo-bar\"") (Encoding.UTF8.GetBytes """["foo","bar"]"""))
+                    "explicit Path node strictly rejects 1-segment vs 2-segment path"
 
                 // v4 inputTypes must preserve parameter order (x, y != y, x), while empty [] equals empty {}
                 let paramsXY = V4IrNodeMother.inputTypesMap [ "x", V4IrNodeMother.sdkIntFq; "y", V4IrNodeMother.sdkBoolFq ]
