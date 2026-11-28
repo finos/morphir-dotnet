@@ -215,6 +215,16 @@ let parserAndCheckTests =
                     "mck.unclosed_block"
                     "#!case bad-7\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.txt --end NEVER_CLOSED\n#!in inside\n"
 
+                expectParseError
+                    "err-08.mck"
+                    "mck.duplicate_path"
+                    "#!case bad-8\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in config.json\n{}\n#!in Config.json\n{}\n"
+
+                expectParseError
+                    "err-09.mck"
+                    "mck.duplicate_path"
+                    "#!case bad-9\n#!meta\nrequires = [\"ir.codec.v4.json.single.value\"]\n#!in a.json\n{}\n#!expect out.json\n{}\n#!expect Out.json\n{}\n"
+
                 // UTF-8 BOM rejection
                 let withBom = Array.append [| 0xEFuy; 0xBBuy; 0xBFuy |] (Encoding.UTF8.GetBytes "#!case bom-1\n")
 

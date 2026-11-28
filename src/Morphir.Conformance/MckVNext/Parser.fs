@@ -940,8 +940,8 @@ module MckParser =
                                             MetaBlocks = ResizeArray()
                                             Inputs = ResizeArray()
                                             Expectations = ResizeArray()
-                                            InputPaths = HashSet<string>(StringComparer.Ordinal)
-                                            ExpectPaths = HashSet<string>(StringComparer.Ordinal)
+                                            InputPaths = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                                            ExpectPaths = HashSet<string>(StringComparer.OrdinalIgnoreCase)
                                             InlineScript = None
                                         }
 
