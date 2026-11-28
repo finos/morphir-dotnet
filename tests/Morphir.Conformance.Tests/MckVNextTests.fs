@@ -677,9 +677,11 @@ ef bb bf 7b 7d
                 Expect.isError (MckComparators.compareJson (Encoding.UTF8.GetBytes """{"a":1}""") (Encoding.UTF8.GetBytes """{"a":1,"a":1}""")) "duplicate JSON object member fails cleanly"
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"a":1}""") (Encoding.UTF8.GetBytes """{"a":1,"a":1}""")) "duplicate IR object member fails cleanly"
 
-                // Standalone non-object IR v4 node (e.g. FQName string) compares cleanly without throwing, including compact tagged Reference
+                // Standalone non-object IR v4 node (e.g. FQName string) compares cleanly without throwing, including compact tagged and applied References
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "\"morphir/SDK:basics#bool\"") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/sdk:basics#bool","args":[]}}""")) "standalone string IR node compares cleanly"
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "\"morphir/SDK:basics#bool\"") (Encoding.UTF8.GetBytes """{"Reference":"morphir/sdk:basics#bool"}""")) "compact tagged Reference matches bare FQName"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Reference":["morphir/SDK:list#list","a"]}""") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/sdk:list#list","args":["a"]}}""")) "applied Reference shorthand matches expanded object form"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Reference":["morphir/SDK:dict#dict","k","v"]}""") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:dict#dict","args":["v","k"]}}""")) "applied Reference preserves type argument order"
 
                 // IR numeric values compare independently of JSON spelling (e.g. v3 FloatLiteral 1.0 vs 1 vs 1e0)
                 Expect.isOk (MckComparators.compareIrSemantic (Some "3") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.0]""") (Encoding.UTF8.GetBytes """["FloatLiteral", 1]""")) "IR v3 FloatLiteral 1.0 equals 1"

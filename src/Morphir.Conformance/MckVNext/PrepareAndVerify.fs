@@ -291,9 +291,10 @@ module MckComparators =
         writer.Flush()
         Encoding.UTF8.GetString(ms.ToArray())
 
-    let private tryShortReferenceFqName (value: IrJson) : string option =
+    let private tryNormalizeV4Reference (value: IrJson) : (string * IrJson list) option =
         match value with
-        | JObject [ "Reference", JString fq ] -> Some fq
+        | JObject [ "Reference", JString fq ] -> Some(fq, [])
+        | JObject [ "Reference", JArray(JString fq :: (_ :: _ as args)) ] -> Some(fq, args)
         | JObject [ "Reference", JObject fields ] ->
             let fq =
                 fields
@@ -307,17 +308,23 @@ module MckComparators =
                 fields
                 |> List.forall (fun (k, _) -> k = "fqname" || k = "typeName" || k = "args" || k = "typeParams" || k = "attributes")
 
-            let noArgs =
-                fields
-                |> List.forall (fun (k, v) ->
-                    match k, v with
-                    | ("args" | "typeParams"), JArray [] -> true
-                    | ("args" | "typeParams"), _ -> false
-                    | _ -> true)
+            let argsOpt =
+                let mutable valid = true
+                let mutable extracted: IrJson list = []
 
-            if onlyKnown && noArgs then fq else None
-        | JArray [ JString "Reference"; JString fq; JArray [] ] -> Some fq
-        | JArray [ JString "Reference"; _; JString fq; JArray [] ] -> Some fq
+                for k, v in fields do
+                    match k, v with
+                    | ("args" | "typeParams"), JArray items -> extracted <- items
+                    | ("args" | "typeParams"), _ -> valid <- false
+                    | _ -> ()
+
+                if valid then Some extracted else None
+
+            match onlyKnown, fq, argsOpt with
+            | true, Some name, Some args -> Some(name, args)
+            | _ -> None
+        | JArray [ JString "Reference"; JString fq; JArray [] ] -> Some(fq, [])
+        | JArray [ JString "Reference"; _; JString fq; JArray [] ] -> Some(fq, [])
         | _ -> None
 
     let private normalizeIrFqName (raw: string) : string =
@@ -358,8 +365,18 @@ module MckComparators =
         | other -> other
 
     let rec private canonicalIr (isV3: bool) (value: IrJson) : IrJson =
-        match tryShortReferenceFqName value with
-        | Some fq when not isV3 -> JString(normalizeIrFqName fq)
+        match tryNormalizeV4Reference value with
+        | Some(fq, []) when not isV3 -> JString(normalizeIrFqName fq)
+        | Some(fq, args) when not isV3 ->
+            JObject
+                [
+                    "Reference",
+                    JObject
+                        [
+                            "args", JArray(args |> List.map (canonicalIr false))
+                            "fqname", JString(normalizeIrFqName fq)
+                        ]
+                ]
         | _ ->
             match value with
             | JArray items -> JArray(items |> List.map (canonicalIr isV3))
@@ -378,12 +395,9 @@ module MckComparators =
                             let cv =
                                 match isV3, k, v with
                                 | false, "outputType", _ ->
-                                    match tryShortReferenceFqName v with
-                                    | Some fq -> JString(normalizeIrFqName fq)
-                                    | None ->
-                                        match v with
-                                        | JString s -> JString(normalizeIrFqName s)
-                                        | other -> canonicalIr isV3 other
+                                    match v with
+                                    | JString s -> JString(normalizeIrFqName s)
+                                    | other -> canonicalIr isV3 other
                                 | false, "inputTypes", JArray [] -> JArray []
                                 | false, "inputTypes", JObject inputs ->
                                     // Preserve v4 parameter order from document member order; never sort parameters alphabetically.
