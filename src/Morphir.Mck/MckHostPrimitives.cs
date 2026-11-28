@@ -513,7 +513,7 @@ internal sealed class BufferedPipeStream(Stream inner) : Stream
         return count;
     }
 
-    public async Task<string?> ReadLineUtf8Async(CancellationToken cancellationToken)
+    public async Task<string?> ReadLineUtf8Async(int maxLineBytes, CancellationToken cancellationToken)
     {
         using var line = new MemoryStream();
         while (true)
@@ -536,13 +536,18 @@ internal sealed class BufferedPipeStream(Stream inner) : Stream
             if (nlIndex >= 0)
             {
                 var chunkLen = nlIndex - _pos;
+                if (line.Length + chunkLen > maxLineBytes)
+                    throw new MckDriverTimeoutException($"process.readLine exceeded maximum line length of {maxLineBytes} bytes.");
                 if (chunkLen > 0)
                     line.Write(_buffer, _pos, chunkLen);
                 _pos = nlIndex + 1;
                 break;
             }
 
-            line.Write(_buffer, _pos, _len - _pos);
+            var remainingChunk = _len - _pos;
+            if (line.Length + remainingChunk > maxLineBytes)
+                throw new MckDriverTimeoutException($"process.readLine exceeded maximum line length of {maxLineBytes} bytes.");
+            line.Write(_buffer, _pos, remainingChunk);
             _pos = _len;
         }
 
@@ -555,20 +560,23 @@ internal sealed class BufferedPipeStream(Stream inner) : Stream
 /// <summary>Bounded, no-shell managed subprocess with stderr cap, deadlines, and process-tree cleanup.</summary>
 public sealed class ManagedProcess : IDisposable
 {
+    public const int DefaultMaxLineBytes = 16 * 1024 * 1024;
     private readonly Process _process;
     private readonly BufferedPipeStream _stdout;
     private readonly int _timeoutMs;
     private readonly int _maxStderrBytes;
+    private readonly int _maxLineBytes;
     private readonly CancellationToken _ct;
     private readonly MemoryStream _stderrBuffer = new();
     private readonly object _stderrLock = new();
     private readonly Task _stderrPump;
     private bool _disposed;
 
-    public ManagedProcess(ProcessStartInfo psi, int timeoutMs, int maxStderrBytes, CancellationToken ct)
+    public ManagedProcess(ProcessStartInfo psi, int timeoutMs, int maxStderrBytes, CancellationToken ct, int maxLineBytes = DefaultMaxLineBytes)
     {
         _timeoutMs = timeoutMs;
         _maxStderrBytes = maxStderrBytes;
+        _maxLineBytes = Math.Max(64, maxLineBytes);
         _ct = ct;
         _process = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start process '{psi.FileName}'.");
         _stdout = new BufferedPipeStream(_process.StandardOutput.BaseStream);
@@ -625,7 +633,12 @@ public sealed class ManagedProcess : IDisposable
         cts.CancelAfter(timeoutMs ?? _timeoutMs);
         try
         {
-            return _stdout.ReadLineUtf8Async(cts.Token).GetAwaiter().GetResult();
+            return _stdout.ReadLineUtf8Async(_maxLineBytes, cts.Token).GetAwaiter().GetResult();
+        }
+        catch (MckDriverTimeoutException)
+        {
+            KillTree();
+            throw;
         }
         catch (OperationCanceledException) when (!_ct.IsCancellationRequested)
         {

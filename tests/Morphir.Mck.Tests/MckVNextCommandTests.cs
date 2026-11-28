@@ -626,6 +626,34 @@ public sealed class MckVNextCommandTests
     }
 
     [Test]
+    public async Task ManagedProcessReadLineBoundsLineLengthAndKillsRunawayTarget()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        await using var sb = TestSandbox.Create("mck-vnext-maxline-");
+        var scriptPath = sb.PathOf("no-newline.sh");
+        // Continuously streams bytes without ever emitting a newline.
+        File.WriteAllText(scriptPath, """
+            #!/bin/sh
+            while true; do printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; done
+            """);
+
+        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh")
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add(scriptPath);
+
+        using var proc = new ManagedProcess(psi, timeoutMs: 10_000, maxStderrBytes: 65_536, CancellationToken.None, maxLineBytes: 1024);
+        Action act = () => proc.ReadLine(10_000);
+        act.Should().Throw<MckDriverTimeoutException>().WithMessage("*maximum line length*");
+    }
+
+    [Test]
     public async Task HelpListsAllVNextSubcommands()
     {
         var help = await RunAsync("--help");

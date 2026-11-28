@@ -293,6 +293,7 @@ module MckComparators =
 
     let private tryShortReferenceFqName (value: IrJson) : string option =
         match value with
+        | JObject [ "Reference", JString fq ] -> Some fq
         | JObject [ "Reference", JObject fields ] ->
             let fq =
                 fields
