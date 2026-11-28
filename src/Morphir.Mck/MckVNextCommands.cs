@@ -321,7 +321,12 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
                 _stderr.WriteLine($"Error: mck.invalid_claims: {claimsErr}");
                 return 1;
             }
-            claims = parsedClaims;
+            if (!MckVNextApi.TryMergeClaims(parsedClaims, explicitClaims, explicitExcludes, out var mergedClaims, out var mergeErr))
+            {
+                _stderr.WriteLine($"Error: mck.invalid_claims: {mergeErr}");
+                return 1;
+            }
+            claims = mergedClaims;
         }
         else if (explicitClaims.Length > 0)
         {
@@ -334,13 +339,18 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
         }
         else if (KitHasMepCapabilities(kit))
         {
-            // Project claims deterministically from MEP morphir.extension.describe
+            // Project claims deterministically from MEP morphir.extension.describe, then apply any explicit CLI exclusions.
             if (!TryProbeMepDescribeClaims(kit, target, workDir, out var probedClaims, out var probeErr, ct))
             {
                 _stderr.WriteLine($"Error: mck.mep_describe_failed: {probeErr}");
                 return 1;
             }
-            claims = probedClaims;
+            if (!MckVNextApi.TryMergeClaims(probedClaims, explicitClaims, explicitExcludes, out var mergedClaims, out var mergeErr))
+            {
+                _stderr.WriteLine($"Error: mck.invalid_claims: {mergeErr}");
+                return 1;
+            }
+            claims = mergedClaims;
         }
         else
         {
@@ -456,7 +466,12 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
                 _stderr.WriteLine($"Error: mck.invalid_claims: {claimsErr}");
                 return 1;
             }
-            claims = parsedClaims;
+            if (!MckVNextApi.TryMergeClaims(parsedClaims, explicitClaims, explicitExcludes, out var mergedClaims, out var mergeErr))
+            {
+                _stderr.WriteLine($"Error: mck.invalid_claims: {mergeErr}");
+                return 1;
+            }
+            claims = mergedClaims;
         }
         else
         {
@@ -473,6 +488,14 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
             _stderr.WriteLine($"Error: mck.prepare_failed: {prepErr}");
             return 1;
         }
+
+        // Belt-and-suspenders: ensure previous observations/actual outputs cannot survive workspace reuse.
+        var actualRoot = Path.Combine(workDir, "actual");
+        if (Directory.Exists(actualRoot))
+            Directory.Delete(actualRoot, recursive: true);
+        var obsPath = Path.Combine(workDir, "observations.json");
+        if (File.Exists(obsPath))
+            File.Delete(obsPath);
 
         // Run the user-supplied binding harness command with MCK_WORK_DIR set
         var (shellExe, shellArgs) = OperatingSystem.IsWindows()

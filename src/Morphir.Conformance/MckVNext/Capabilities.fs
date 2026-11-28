@@ -646,3 +646,22 @@ module CapabilityResolution =
         | Error msg, _
         | _, Error msg -> Error msg
         | Ok inc, Ok exc -> Ok(CapabilityClaimSet(inc, exc, None))
+
+    /// <summary>Merges additional explicit include/exclude capability strings into an existing validated claim set.</summary>
+    [<CompiledName("MergeStrings")>]
+    let mergeStrings
+        (baseClaims: CapabilityClaimSet, extraIncludeIds: IReadOnlyList<string>, extraExcludeIds: IReadOnlyList<string>)
+        : Result<CapabilityClaimSet, string> =
+        fromStrings (extraIncludeIds, extraExcludeIds)
+        |> Result.map (fun extra ->
+            let dedup (existing: CapabilityId list) (added: CapabilityId list) =
+                let seen = HashSet<string>(StringComparer.Ordinal)
+                let acc = ResizeArray<CapabilityId>()
+
+                for item in List.append existing added do
+                    if seen.Add item.Value then
+                        acc.Add item
+
+                List.ofSeq acc
+
+            CapabilityClaimSet(dedup baseClaims.Include extra.Include, dedup baseClaims.Exclude extra.Exclude, baseClaims.Critical))

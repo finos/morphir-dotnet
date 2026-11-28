@@ -100,6 +100,25 @@ type MckVNextApi private () =
             error <- msg
             false
 
+    /// <summary>For C# callers: merges explicit include/exclude capability strings onto an existing validated claim set.</summary>
+    static member TryMergeClaims
+        (
+            baseClaims: CapabilityClaimSet,
+            extraIncludeIds: IReadOnlyList<string>,
+            extraExcludeIds: IReadOnlyList<string>,
+            [<Out; MaybeNullWhen(false)>] claims: byref<CapabilityClaimSet>,
+            [<Out; MaybeNullWhen(true)>] error: byref<string>
+        ) : bool =
+        match CapabilityResolution.mergeStrings (baseClaims, extraIncludeIds, extraExcludeIds) with
+        | Ok merged ->
+            claims <- merged
+            error <- Unchecked.defaultof<string>
+            true
+        | Error msg ->
+            claims <- Unchecked.defaultof<CapabilityClaimSet>
+            error <- msg
+            false
+
     /// <summary>For C# callers: deterministically projects a MEP <c>describe</c> result JSON object into claims.</summary>
     static member TryProjectMepDescribe
         (

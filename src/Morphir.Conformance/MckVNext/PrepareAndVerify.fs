@@ -780,9 +780,17 @@ module MckWorkspace =
         else
             let fullOut = Path.GetFullPath outDir
             let inRoot = Path.Combine(fullOut, "in")
+            let actualRoot = Path.Combine(fullOut, "actual")
+            let obsPath = Path.Combine(fullOut, "observations.json")
 
             if Directory.Exists inRoot then
                 Directory.Delete(inRoot, recursive = true)
+
+            if Directory.Exists actualRoot then
+                Directory.Delete(actualRoot, recursive = true)
+
+            if File.Exists obsPath then
+                File.Delete obsPath
 
             Directory.CreateDirectory inRoot |> ignore
 

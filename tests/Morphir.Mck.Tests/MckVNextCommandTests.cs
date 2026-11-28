@@ -462,6 +462,21 @@ public sealed class MckVNextCommandTests
         var run = await RunAsync("run", "--kit", kitDir, "--claims", claimsPath, "--out", workDir, "--report", reportPath, "--exec", execCmd);
         run.ExitCode.Should().Be(0, run.Stderr + "\n" + run.Stdout);
         File.Exists(reportPath).Should().BeTrue();
+
+        // Reusing --out with a no-op binding command must fail instead of reusing stale observations.json / actual/
+        var noopCmd = $"\"{Dotnet}\" exec \"{ProcessHelper.AssemblyPath}\" sleep 0";
+        var staleRun = await RunAsync("run", "--kit", kitDir, "--claims", claimsPath, "--out", workDir, "--report", reportPath, "--exec", noopCmd);
+        staleRun.ExitCode.Should().Be(1, "reusing --out must clear prior observations.json and actual/");
+
+        // Explicit --exclude-claim combined with --claims file must apply exclusions (leaving 0 selected cases -> refusal)
+        var excludedRun = await RunAsync(
+            "run", "--kit", kitDir,
+            "--claims", claimsPath,
+            "--exclude-claim", "ir.codec.v4.json.single.value",
+            "--out", workDir,
+            "--exec", execCmd);
+        excludedRun.ExitCode.Should().Be(1, "--exclude-claim must narrow claims loaded from --claims");
+        excludedRun.Stderr.Should().Contain("No cases were selected");
     }
 
     [Test]
