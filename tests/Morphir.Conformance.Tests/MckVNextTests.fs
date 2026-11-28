@@ -625,7 +625,14 @@ ef bb bf 7b 7d
                 // Exact lossless JSON number comparison (no Decimal rounding of tiny exponents)
                 Expect.isError (MckComparators.compareJson (Encoding.UTF8.GetBytes "1e-30") (Encoding.UTF8.GetBytes "0")) "1e-30 must not equal 0"
                 Expect.isOk (MckComparators.compareJson (Encoding.UTF8.GetBytes "1.50") (Encoding.UTF8.GetBytes "15e-1")) "1.50 equals 15e-1"
-                Expect.isOk (MckComparators.compareJson (Encoding.UTF8.GetBytes "0.0") (Encoding.UTF8.GetBytes "-0")) "0.0 equals -0")
+                Expect.isOk (MckComparators.compareJson (Encoding.UTF8.GetBytes "0.0") (Encoding.UTF8.GetBytes "-0")) "0.0 equals -0"
+
+                // Duplicate JSON object properties return Error instead of throwing during zip
+                Expect.isError (MckComparators.compareJson (Encoding.UTF8.GetBytes """{"a":1}""") (Encoding.UTF8.GetBytes """{"a":1,"a":1}""")) "duplicate JSON object member fails cleanly"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"a":1}""") (Encoding.UTF8.GetBytes """{"a":1,"a":1}""")) "duplicate IR object member fails cleanly"
+
+                // Standalone non-object IR v4 node (e.g. FQName string) compares cleanly without throwing
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "\"morphir/SDK:basics#bool\"") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/sdk:basics#bool","args":[]}}""")) "standalone string IR node compares cleanly")
 
             testCase "html renderer escapes script tags, stays offline, checks report digest, and refuses overwrites" (fun () ->
                 withSandbox (fun sb ->

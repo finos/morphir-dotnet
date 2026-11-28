@@ -700,10 +700,34 @@ internal sealed class StdioMepDriverSession(ManagedProcess process, int timeoutM
             var reply = process.ReadFrame((int)Math.Min(remainingMs, int.MaxValue))
                 ?? throw new IOException($"MEP target closed stdout before answering '{method}' (id={id}).");
 
-            // Skip unsolicited server notifications while awaiting the matching response id.
+            // Distinguish notifications, server requests, and responses; require matching response id.
             using var doc = JsonDocument.Parse(reply);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("id", out _))
-                return Encoding.UTF8.GetString(reply);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                throw new IOException($"MEP target sent non-object JSON-RPC frame while awaiting '{method}' (id={id}).");
+
+            var hasMethod = root.TryGetProperty("method", out var methodEl);
+            var hasId = root.TryGetProperty("id", out var idEl);
+
+            if (hasMethod && !hasId)
+                continue; // Unsolicited notification — keep waiting within the overall deadline.
+
+            if (hasMethod && hasId)
+            {
+                var incomingMethod = methodEl.ValueKind == JsonValueKind.String ? methodEl.GetString() : methodEl.GetRawText();
+                throw new IOException($"MEP target sent server request '{incomingMethod}' (id={idEl.GetRawText()}) while host awaited response for '{method}' (id={id}).");
+            }
+
+            if (!hasId || idEl.ValueKind != JsonValueKind.Number || !idEl.TryGetInt64(out var responseId) || responseId != id)
+            {
+                var actualId = hasId ? idEl.GetRawText() : "<missing>";
+                throw new IOException($"MEP target sent response with mismatched id {actualId} while awaiting '{method}' (id={id}).");
+            }
+
+            if (!root.TryGetProperty("result", out _) && !root.TryGetProperty("error", out _))
+                throw new IOException($"MEP target sent response for '{method}' (id={id}) with neither 'result' nor 'error'.");
+
+            return Encoding.UTF8.GetString(reply);
         }
     }
 

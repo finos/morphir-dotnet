@@ -167,16 +167,25 @@ module MckComparators =
                     let rp = readProps r
                     let lNames = lp |> List.map fst
                     let rNames = rp |> List.map fst
-                    let missing = lNames |> List.tryFind (fun n -> not (List.contains n rNames))
-                    let extra = rNames |> List.tryFind (fun n -> not (List.contains n lNames))
+                    let findDuplicate (names: string list) =
+                        names
+                        |> List.pairwise
+                        |> List.tryPick (fun (a, b) -> if String.Equals(a, b, StringComparison.Ordinal) then Some a else None)
 
-                    match missing, extra with
-                    | Some m, _ -> Some $"at {path}/{m}: missing expected member '{m}'"
-                    | None, Some e -> Some $"at {path}/{e}: unexpected member '{e}'"
+                    match findDuplicate lNames, findDuplicate rNames with
+                    | Some dup, _ -> Some $"at {path}/{dup}: expected object contains duplicate member '{dup}'"
+                    | None, Some dup -> Some $"at {path}/{dup}: actual object contains duplicate member '{dup}'"
                     | None, None ->
-                        List.zip lp rp
-                        |> List.tryPick (fun ((name, lv), (_, rv)) ->
-                            cmp $"{path}/{name}" lv rv)
+                        let missing = lNames |> List.tryFind (fun n -> not (List.contains n rNames))
+                        let extra = rNames |> List.tryFind (fun n -> not (List.contains n lNames))
+
+                        match missing, extra with
+                        | Some m, _ -> Some $"at {path}/{m}: missing expected member '{m}'"
+                        | None, Some e -> Some $"at {path}/{e}: unexpected member '{e}'"
+                        | None, None ->
+                            List.zip lp rp
+                            |> List.tryPick (fun ((name, lv), (_, rv)) ->
+                                cmp $"{path}/{name}" lv rv)
                 | JsonValueKind.Array ->
                     let lArr = l.EnumerateArray() |> Seq.toList
                     let rArr = r.EnumerateArray() |> Seq.toList
@@ -404,15 +413,24 @@ module MckComparators =
         | JObject lm, JObject rm ->
             let lNames = lm |> List.map fst
             let rNames = rm |> List.map fst
-            let missing = lNames |> List.tryFind (fun n -> not (List.contains n rNames))
-            let extra = rNames |> List.tryFind (fun n -> not (List.contains n lNames))
+            let findDuplicate (names: string list) =
+                names
+                |> List.pairwise
+                |> List.tryPick (fun (a, b) -> if String.Equals(a, b, StringComparison.Ordinal) then Some a else None)
 
-            match missing, extra with
-            | Some m, _ -> Some $"at {path}/{m}: missing expected member '{m}'"
-            | None, Some e -> Some $"at {path}/{e}: unexpected member '{e}'"
+            match findDuplicate lNames, findDuplicate rNames with
+            | Some dup, _ -> Some $"at {path}/{dup}: expected object contains duplicate member '{dup}'"
+            | None, Some dup -> Some $"at {path}/{dup}: actual object contains duplicate member '{dup}'"
             | None, None ->
-                List.zip lm rm
-                |> List.tryPick (fun ((name, lv), (_, rv)) -> firstIrDiff $"{path}/{name}" lv rv)
+                let missing = lNames |> List.tryFind (fun n -> not (List.contains n rNames))
+                let extra = rNames |> List.tryFind (fun n -> not (List.contains n lNames))
+
+                match missing, extra with
+                | Some m, _ -> Some $"at {path}/{m}: missing expected member '{m}'"
+                | None, Some e -> Some $"at {path}/{e}: unexpected member '{e}'"
+                | None, None ->
+                    List.zip lm rm
+                    |> List.tryPick (fun ((name, lv), (_, rv)) -> firstIrDiff $"{path}/{name}" lv rv)
         | JArray la, JArray ra ->
             if la.Length <> ra.Length then
                 Some $"at {path}: expected array of length {la.Length}, found {ra.Length}"
@@ -439,13 +457,17 @@ module MckComparators =
                 let isV3 =
                     match irVersion with
                     | Some v when v.StartsWith("3", StringComparison.Ordinal) -> true
+                    | Some v when v.StartsWith("4", StringComparison.Ordinal) -> false
                     | _ ->
-                        match expDoc.RootElement.TryGetProperty "formatVersion" with
-                        | true, fv when fv.ValueKind = JsonValueKind.Number ->
-                            match fv.TryGetInt32() with
-                            | true, 3 -> true
+                        if expDoc.RootElement.ValueKind = JsonValueKind.Object then
+                            match expDoc.RootElement.TryGetProperty "formatVersion" with
+                            | true, fv when fv.ValueKind = JsonValueKind.Number ->
+                                match fv.TryGetInt32() with
+                                | true, 3 -> true
+                                | _ -> false
                             | _ -> false
-                        | _ -> false
+                        else
+                            false
 
                 let cExp = canonicalIr isV3 (ofJsonElement expDoc.RootElement)
                 let cAct = canonicalIr isV3 (ofJsonElement actDoc.RootElement)
