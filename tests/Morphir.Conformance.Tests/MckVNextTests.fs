@@ -13,8 +13,98 @@ open Morphir.Conformance.Tests.GuestKitFakeGuest
 open Morphir.IR
 open Morphir.IR.Classic
 open Morphir.Json.Classic
+open Morphir.Json.V4
 open Morphir.TestSupport
 open Morphir.TestSupport.Fixtures
+
+module private V4IrNodeMother =
+    open Morphir.IR.V4
+    let private toUtf8 (v: JsonValue) = Encoding.UTF8.GetBytes(Json.compact v)
+
+    let private parseFqName (raw: string) : FQName =
+        match CanonicalNames.parseFQName raw with
+        | Ok fq -> fq
+        | Error err -> failwith $"Invalid test FQName '{raw}': {err}"
+
+    let private writeTypeNode (t: Type) : byte array =
+        match V4JsonWriter.writeType false t with
+        | Ok bytes -> bytes
+        | Error err -> failwith $"V4JsonWriter.writeType failed: {err}"
+
+    let private writeValueNode (v: Value) : byte array =
+        match V4JsonWriter.writeValue false v with
+        | Ok bytes -> bytes
+        | Error err -> failwith $"V4JsonWriter.writeValue failed: {err}"
+
+    let sdkIntFq = parseFqName "morphir/SDK:basics#int"
+    let sdkBoolFq = parseFqName "morphir/SDK:basics#bool"
+    let sdkListFq = parseFqName "morphir/SDK:list#list"
+    let sdkDictFq = parseFqName "morphir/SDK:dict#dict"
+
+    let bareTypeRef (fq: FQName) =
+        writeTypeNode (Type.Reference(TypeAttributes.empty, fq, []))
+
+    let compactTaggedRef (fq: FQName) =
+        toUtf8 (obj [ "Reference", str (CanonicalNames.fqNameToString fq) ])
+
+    let expandedTypeRef (fq: FQName) (args: JsonValue list) =
+        toUtf8 (obj [ "Reference", obj [ "fqname", str (CanonicalNames.fqNameToString fq); "args", arr args ] ])
+
+    let appliedTypeRefShorthand (fq: FQName) (args: JsonValue list) =
+        toUtf8 (obj [ "Reference", arr (str (CanonicalNames.fqNameToString fq) :: args) ])
+
+    let constrainedIntTypeRef (minimum: int) =
+        let constraints =
+            match OrderedMap.ofList [ "minimum", DocumentValue.DocumentNumber(string minimum) ] with
+            | Ok map -> DocumentValue.DocumentObject map
+            | Error k -> failwith $"Duplicate key '{k}'"
+
+        let attrs = { TypeAttributes.empty with Constraints = Some constraints }
+        writeTypeNode (Type.Reference(attrs, sdkIntFq, []))
+
+    let variableType (name: string) =
+        writeTypeNode (Type.Variable(TypeAttributes.empty, Name [ name ]))
+
+    let taggedVariable (name: string) =
+        toUtf8 (obj [ "Variable", str name ])
+
+    let inputTypesMap (entries: (string * FQName) list) =
+        toUtf8 (obj [ "inputTypes", obj (entries |> List.map (fun (k, fq) -> k, str (CanonicalNames.fqNameToString fq))) ])
+
+    let emptyInputTypesArray = toUtf8 (obj [ "inputTypes", arr [] ])
+    let emptyInputTypesObject = toUtf8 (obj [ "inputTypes", obj [] ])
+
+    let documentLiteralObject (fq: FQName) =
+        toUtf8 (obj [ "Literal", obj [ "DocumentLiteral", obj [ "Reference", obj [ "fqname", str (CanonicalNames.fqNameToString fq) ] ] ] ])
+
+    let documentLiteralString (fq: FQName) =
+        toUtf8 (obj [ "Literal", obj [ "DocumentLiteral", str (CanonicalNames.fqNameToString fq) ] ])
+
+    let typedBoolLiteral (b: bool) = toUtf8 (obj [ "Literal", obj [ "BoolLiteral", JsonValue.Bool b ] ])
+    let compactBoolLiteral (b: bool) = toUtf8 (obj [ "Literal", JsonValue.Bool b ])
+    let bareBoolLiteral (b: bool) = writeValueNode (Value.Literal(ValueAttributes.empty, Literal.BoolLiteral b))
+
+    let typedStringLiteral (s: string) = toUtf8 (obj [ "Literal", obj [ "StringLiteral", str s ] ])
+    let compactStringLiteral (s: string) = toUtf8 (obj [ "Literal", str s ])
+    let typedCharLiteral (c: string) = toUtf8 (obj [ "Literal", obj [ "CharLiteral", str c ] ])
+
+    let typedWholeNumberLiteral (n: int64) = toUtf8 (obj [ "Literal", obj [ "WholeNumberLiteral", JsonValue.Number(string n) ] ])
+    let compactWholeNumberLiteral (n: int64) = toUtf8 (obj [ "Literal", JsonValue.Number(string n) ])
+
+    let typedFloatLiteral (raw: string) = toUtf8 (obj [ "Literal", obj [ "FloatLiteral", JsonValue.Number raw ] ])
+    let compactFloatLiteral (raw: string) = toUtf8 (obj [ "Literal", JsonValue.Number raw ])
+
+    let bareBoolList (items: bool list) =
+        writeValueNode (Value.List(ValueAttributes.empty, items |> List.map (fun b -> Value.Literal(ValueAttributes.empty, Literal.BoolLiteral b))))
+
+    let taggedBoolList (items: bool list) =
+        toUtf8 (obj [ "List", arr (items |> List.map JsonValue.Bool) ])
+
+    let bareVariableArray (name: string) =
+        toUtf8 (arr [ str name ])
+
+    let taggedVariableTuple (name: string) =
+        toUtf8 (obj [ "Tuple", arr [ str name ] ])
 
 let private withSandbox (f: TestSandbox -> unit) =
     use sandbox = TestSandbox.Create("mck-vnext-tests-")
@@ -556,10 +646,10 @@ let prepareVerifyAndRenderTests =
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"a":1}""") (Encoding.UTF8.GetBytes """{"a":1,"a":1}""")) "duplicate IR object member fails cleanly"
 
                 // Standalone non-object IR v4 node (e.g. FQName string) compares cleanly without throwing, including compact tagged and applied References
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "\"morphir/SDK:basics#bool\"") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:basics#bool","args":[]}}""")) "standalone string IR node compares cleanly"
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "\"morphir/SDK:basics#bool\"") (Encoding.UTF8.GetBytes """{"Reference":"morphir/SDK:basics#bool"}""")) "compact tagged Reference matches bare FQName"
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Reference":["morphir/SDK:list#list","a"]}""") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:list#list","args":["a"]}}""")) "applied Reference shorthand matches expanded object form"
-                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Reference":["morphir/SDK:dict#dict","k","v"]}""") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:dict#dict","args":["v","k"]}}""")) "applied Reference preserves type argument order"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.bareTypeRef V4IrNodeMother.sdkBoolFq) (V4IrNodeMother.expandedTypeRef V4IrNodeMother.sdkBoolFq [])) "standalone string IR node compares cleanly"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.bareTypeRef V4IrNodeMother.sdkBoolFq) (V4IrNodeMother.compactTaggedRef V4IrNodeMother.sdkBoolFq)) "compact tagged Reference matches bare FQName"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.appliedTypeRefShorthand V4IrNodeMother.sdkListFq [ str "a" ]) (V4IrNodeMother.expandedTypeRef V4IrNodeMother.sdkListFq [ str "a" ])) "applied Reference shorthand matches expanded object form"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.appliedTypeRefShorthand V4IrNodeMother.sdkDictFq [ str "k"; str "v" ]) (V4IrNodeMother.expandedTypeRef V4IrNodeMother.sdkDictFq [ str "v"; str "k" ])) "applied Reference preserves type argument order"
 
                 // IR numeric values compare independently of JSON spelling (e.g. v3 FloatLiteral 1.0 vs 1 vs 1e0)
                 Expect.isOk (MckComparators.compareIrSemantic (Some "3") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.0]""") (Encoding.UTF8.GetBytes """["FloatLiteral", 1]""")) "IR v3 FloatLiteral 1.0 equals 1"
@@ -652,44 +742,44 @@ let prepareVerifyAndRenderTests =
                     "v4 QName canonical string matches legacy [mod, name] array"
 
                 // v4 inputTypes must preserve parameter order (x, y != y, x), while empty [] equals empty {}
-                let paramsXY = Encoding.UTF8.GetBytes """{"inputTypes":{"x":"morphir/SDK:basics#int","y":"morphir/SDK:basics#bool"}}"""
-                let paramsYX = Encoding.UTF8.GetBytes """{"inputTypes":{"y":"morphir/SDK:basics#bool","x":"morphir/SDK:basics#int"}}"""
+                let paramsXY = V4IrNodeMother.inputTypesMap [ "x", V4IrNodeMother.sdkIntFq; "y", V4IrNodeMother.sdkBoolFq ]
+                let paramsYX = V4IrNodeMother.inputTypesMap [ "y", V4IrNodeMother.sdkBoolFq; "x", V4IrNodeMother.sdkIntFq ]
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") paramsXY paramsXY) "matching parameter order passes"
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") paramsXY paramsYX) "reordered v4 inputTypes parameters must fail"
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"inputTypes":[]}""") (Encoding.UTF8.GetBytes """{"inputTypes":{}}""")) "empty inputTypes [] equals {}"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") V4IrNodeMother.emptyInputTypesArray V4IrNodeMother.emptyInputTypesObject) "empty inputTypes [] equals {}"
 
                 // v4 DocumentLiteral payloads must NOT undergo IR Reference/FQName normalization
-                let docLitObj = Encoding.UTF8.GetBytes """{"Literal":{"DocumentLiteral":{"Reference":{"fqname":"morphir/SDK:basics#bool"}}}}"""
-                let docLitStr = Encoding.UTF8.GetBytes """{"Literal":{"DocumentLiteral":"morphir/SDK:basics#bool"}}"""
+                let docLitObj = V4IrNodeMother.documentLiteralObject V4IrNodeMother.sdkBoolFq
+                let docLitStr = V4IrNodeMother.documentLiteralString V4IrNodeMother.sdkBoolFq
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") docLitObj docLitObj) "identical DocumentLiteral matches"
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") docLitObj docLitStr) "DocumentLiteral object payload must not collapse to string"
 
                 // v4 equivalent literal shorthands normalize while preserving literal type distinctions
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"BoolLiteral":true}}""") (Encoding.UTF8.GetBytes """{"Literal":true}""")) "BoolLiteral typed wrapper matches compact Literal bool"
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"BoolLiteral":true}}""") (Encoding.UTF8.GetBytes "true")) "BoolLiteral matches bare true"
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"StringLiteral":"hi"}}""") (Encoding.UTF8.GetBytes """{"Literal":"hi"}""")) "StringLiteral typed wrapper matches compact Literal string"
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"WholeNumberLiteral":42}}""") (Encoding.UTF8.GetBytes """{"Literal":42}""")) "WholeNumberLiteral matches compact Literal int"
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"FloatLiteral":1.5}}""") (Encoding.UTF8.GetBytes """{"Literal":1.5}""")) "FloatLiteral matches compact Literal float"
-                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"CharLiteral":"a"}}""") (Encoding.UTF8.GetBytes """{"Literal":"a"}""")) "CharLiteral must not equal StringLiteral"
-                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Literal":{"WholeNumberLiteral":1}}""") (Encoding.UTF8.GetBytes """{"Literal":{"FloatLiteral":1.0}}""")) "WholeNumberLiteral must not equal FloatLiteral"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.typedBoolLiteral true) (V4IrNodeMother.compactBoolLiteral true)) "BoolLiteral typed wrapper matches compact Literal bool"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.typedBoolLiteral true) (V4IrNodeMother.bareBoolLiteral true)) "BoolLiteral matches bare true"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.typedStringLiteral "hi") (V4IrNodeMother.compactStringLiteral "hi")) "StringLiteral typed wrapper matches compact Literal string"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.typedWholeNumberLiteral 42L) (V4IrNodeMother.compactWholeNumberLiteral 42L)) "WholeNumberLiteral matches compact Literal int"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.typedFloatLiteral "1.5") (V4IrNodeMother.compactFloatLiteral "1.5")) "FloatLiteral matches compact Literal float"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.typedCharLiteral "a") (V4IrNodeMother.compactStringLiteral "a")) "CharLiteral must not equal StringLiteral"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.typedWholeNumberLiteral 1L) (V4IrNodeMother.typedFloatLiteral "1.0")) "WholeNumberLiteral must not equal FloatLiteral"
 
                 // v4 Variable shorthands normalize ({"Variable":"x"} == "x"), while bare v4 numbers preserve int vs float literal type
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Variable":"x"}""") (Encoding.UTF8.GetBytes "\"x\"")) "tagged Variable matches bare variable string"
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"Reference":["morphir/SDK:list#list",{"Variable":"a"}]}""") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:list#list","args":["a"]}}""")) "nested Variable inside Reference matches bare string"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.taggedVariable "x") (V4IrNodeMother.variableType "x")) "tagged Variable matches bare variable string"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.appliedTypeRefShorthand V4IrNodeMother.sdkListFq [ obj [ "Variable", str "a" ] ]) (V4IrNodeMother.expandedTypeRef V4IrNodeMother.sdkListFq [ str "a" ])) "nested Variable inside Reference matches bare string"
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "1") (Encoding.UTF8.GetBytes "1.0")) "bare v4 int 1 must not equal bare v4 float 1.0"
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "1.0") (Encoding.UTF8.GetBytes "1e0")) "bare v4 float 1.0 equals 1e0"
 
                 // v4 Reference attributes (constraints/extensions) are preserved, and bare vs tagged List values match
-                let refMin1 = Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:basics#int","attributes":{"constraints":{"minimum":1}}}}"""
-                let refMin2 = Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/SDK:basics#int","attributes":{"constraints":{"minimum":2}}}}"""
+                let refMin1 = V4IrNodeMother.constrainedIntTypeRef 1
+                let refMin2 = V4IrNodeMother.constrainedIntTypeRef 2
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") refMin1 refMin1) "attributed Reference matches itself"
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") refMin1 refMin2) "attributed References with distinct constraints must differ"
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "[true]") (Encoding.UTF8.GetBytes """{"List":[true]}""")) "bare v4 list matches tagged List value"
-                Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "[true,false]") (Encoding.UTF8.GetBytes """{"List":[false,true]}""")) "v4 list preserves element order"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.bareBoolList [ true ]) (V4IrNodeMother.taggedBoolList [ true ])) "bare v4 list matches tagged List value"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.bareBoolList [ true; false ]) (V4IrNodeMother.taggedBoolList [ false; true ])) "v4 list preserves element order"
 
                 // Declared node kind disambiguates v4 Value.List `["x"]` vs Value.Tuple `{"Tuple":["x"]}` from Type.Tuple `["x"]`
-                let bareArrayX = Encoding.UTF8.GetBytes """["x"]"""
-                let taggedTupleX = Encoding.UTF8.GetBytes """{"Tuple":["x"]}"""
+                let bareArrayX = V4IrNodeMother.bareVariableArray "x"
+                let taggedTupleX = V4IrNodeMother.taggedVariableTuple "x"
                 Expect.isError (MckComparators.compareIrSemanticForNode (Some "4") (Some "Value") bareArrayX taggedTupleX) "Value node rejects List vs Tuple mismatch"
                 Expect.isOk (MckComparators.compareIrSemanticForNode (Some "4") (Some "Type") bareArrayX taggedTupleX) "Type node accepts shorthand Tuple vs tagged Tuple"
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") bareArrayX taggedTupleX) "undeclared node kind must not silently pass ambiguous List/Tuple pair"
@@ -698,7 +788,7 @@ let prepareVerifyAndRenderTests =
                 withSandbox (fun sb ->
                     let kitDir = Path.Combine(sb.Root, "node-kit")
                     Directory.CreateDirectory kitDir |> ignore
-                    File.WriteAllText(Path.Combine(kitDir, "value-node.mck"), MckKitMother.V4IrSemanticNodeCase("val-list-1", "Value", """["x"]"""))
+                    File.WriteAllText(Path.Combine(kitDir, "value-node.mck"), MckKitMother.V4IrSemanticNodeCase("val-list-1", "Value", Encoding.UTF8.GetString bareArrayX))
 
                     let kit =
                         match MckParser.loadAndCheckKit (kitDir, null) with
@@ -707,7 +797,7 @@ let prepareVerifyAndRenderTests =
 
                     let workDir = Path.Combine(sb.Root, "node-work")
                     Directory.CreateDirectory(Path.Combine(workDir, "actual", "val-list-1")) |> ignore
-                    File.WriteAllText(Path.Combine(workDir, "actual", "val-list-1", "out.json"), """{"Tuple":["x"]}""")
+                    File.WriteAllBytes(Path.Combine(workDir, "actual", "val-list-1", "out.json"), taggedTupleX)
 
                     let claims = CapabilityClaimSet([ CapabilityId.Create "ir.codec.v4.json" ], [], None)
 
@@ -816,5 +906,24 @@ let prepareVerifyAndRenderTests =
                     let goodReportPath = Path.Combine(sb.Root, "good-report.json")
                     let goodReport = { badReport with KitDigest = kit.KitDigest }
                     MckJsonCodec.writeFileAtomic (goodReportPath, MckJsonCodec.serializeReport goodReport)
-                    Expect.isError (MckHtmlRenderer.renderToFile (kit, goodReportPath, goodReportPath)) "refuses to overwrite --report"))
+                    Expect.isError (MckHtmlRenderer.renderToFile (kit, goodReportPath, goodReportPath)) "refuses to overwrite --report"
+
+                    // Overwrite refusal against kit driver JS files (both referenced via driver= and under drivers/*.js)
+                    let drvKitDir = Path.Combine(sb.Root, "drv-kit")
+                    let driversDir = Path.Combine(drvKitDir, "drivers")
+                    Directory.CreateDirectory driversDir |> ignore
+                    let refDriverPath = Path.Combine(driversDir, "custom.js")
+                    let extraDriverPath = Path.Combine(driversDir, "helper.js")
+                    File.WriteAllText(refDriverPath, "export function run() {}\n")
+                    File.WriteAllText(extraDriverPath, "export const helper = true;\n")
+                    File.WriteAllText(Path.Combine(drvKitDir, "suite.mck"), MckKitMother.CliCompileCase("drv-1", "Driver test", driver = "drivers/custom.js"))
+
+                    let drvKit =
+                        match MckParser.loadAndCheckKit (drvKitDir, null) with
+                        | Ok k -> k
+                        | Error e -> failtest $"Driver kit failed: {e}"
+
+                    Expect.isError (MckHtmlRenderer.renderToFile (drvKit, null, refDriverPath)) "refuses to overwrite referenced driver file"
+                    Expect.isError (MckHtmlRenderer.renderToFile (drvKit, null, extraDriverPath)) "refuses to overwrite drivers/*.js file"
+                    Expect.stringContains (File.ReadAllText refDriverPath) "export function run()" "referenced driver content preserved"))
         ]

@@ -416,11 +416,25 @@ th { background: var(--code-bg); }
             protectedPaths.Add(Path.Combine(kit.KitRoot, file.Path.Replace('/', Path.DirectorySeparatorChar)))
 
             for c in file.Cases do
+                match c.Meta.Driver with
+                | Some driverRef when not (String.IsNullOrWhiteSpace driverRef) ->
+                    match MckParser.tryResolveDriverPath kit.KitRoot file.Path driverRef with
+                    | Some fullDriverPath -> protectedPaths.Add fullDriverPath
+                    | None -> protectedPaths.Add(Path.Combine(kit.KitRoot, driverRef.Replace('/', Path.DirectorySeparatorChar)))
+                | _ -> ()
+
                 for b in List.append c.Inputs c.Expectations do
                     match b.Source with
                     | PayloadSource.ExternalRef rel ->
                         protectedPaths.Add(Path.Combine(kit.KitRoot, rel.Replace('/', Path.DirectorySeparatorChar)))
                     | PayloadSource.Inline _ -> ()
+
+        // Protect all drivers/*.js included in computeKitDigest
+        let driversDir = Path.Combine(kit.KitRoot, "drivers")
+
+        if Directory.Exists driversDir then
+            for jsFile in Directory.GetFiles(driversDir, "*.js", SearchOption.AllDirectories) do
+                protectedPaths.Add jsFile
 
         let reportPathOpt =
             match reportPath with
