@@ -36,26 +36,44 @@ module MckHtmlRenderer =
         Markdown.ToHtml(md, markdownPipeline)
 
     let private canonicalPath (path: string) : string =
-        let full = Path.GetFullPath path
+        let rec resolveRecursive (depth: int) (p: string) : string =
+            let normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath p)
 
-        try
-            if File.Exists full then
-                match FileInfo(full).ResolveLinkTarget(returnFinalTarget = true) with
-                | null -> full
-                | target -> Path.GetFullPath target.FullName
+            if depth > 40 then
+                normalized
             else
-                match Path.GetDirectoryName full with
-                | null -> full
-                | dir when Directory.Exists dir ->
-                    let resolvedDir =
-                        match DirectoryInfo(dir).ResolveLinkTarget(returnFinalTarget = true) with
-                        | null -> dir
-                        | target -> Path.GetFullPath target.FullName
+                match Path.GetDirectoryName normalized, Path.GetFileName normalized with
+                | null, _ -> normalized
+                | "", _ -> normalized
+                | _, "" -> normalized
+                | parent, name ->
+                    let resolvedParent = resolveRecursive (depth + 1) parent
+                    let candidate = Path.Combine(resolvedParent, name)
 
-                    Path.Combine(resolvedDir, Path.GetFileName full)
-                | _ -> full
-        with _ ->
-            full
+                    try
+                        if File.Exists candidate then
+                            match FileInfo(candidate).ResolveLinkTarget(returnFinalTarget = true) with
+                            | null -> candidate
+                            | target -> resolveRecursive (depth + 1) target.FullName
+                        elif Directory.Exists candidate then
+                            match DirectoryInfo(candidate).ResolveLinkTarget(returnFinalTarget = true) with
+                            | null -> candidate
+                            | target -> resolveRecursive (depth + 1) target.FullName
+                        else
+                            match FileInfo(candidate).LinkTarget with
+                            | null -> candidate
+                            | linkTarget ->
+                                let resolved =
+                                    if Path.IsPathRooted linkTarget then
+                                        linkTarget
+                                    else
+                                        Path.Combine(resolvedParent, linkTarget)
+
+                                resolveRecursive (depth + 1) resolved
+                    with _ ->
+                        candidate
+
+        resolveRecursive 0 path
 
     let private pathsEqual (a: string) (b: string) : bool =
         let cmp =

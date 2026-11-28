@@ -728,8 +728,19 @@ requires = ["ir.codec.v4.json.single.value"]
                         Expect.stringContains html "Capability Index" "includes capability index"
                         Expect.stringContains html "ir.codec.v4.json.single.value" "includes capability tag"
 
+                    // LoadedMckKit must not expose a public constructor (Rule 2: parse, don't validate)
+                    Expect.isEmpty (typeof<LoadedMckKit>.GetConstructors()) "LoadedMckKit has no public constructor"
+
                     // Overwrite refusal against input .mck
                     Expect.isError (MckHtmlRenderer.renderToFile (kit, null, mckPath)) "refuses to overwrite .mck input"
+
+                    // Overwrite refusal through a symlinked directory alias pointing to the kit directory
+                    if not (OperatingSystem.IsWindows()) then
+                        let aliasDir = Path.Combine(sb.Root, "kit-alias")
+                        Directory.CreateSymbolicLink(aliasDir, sb.Root) |> ignore
+                        let aliasedMck = Path.Combine(aliasDir, "xss.mck")
+                        Expect.isError (MckHtmlRenderer.renderToFile (kit, null, aliasedMck)) "refuses to overwrite .mck via symlinked directory alias"
+                        Expect.stringContains (File.ReadAllText mckPath) "#!case xss-1" "original .mck preserved"
 
                     // Digest mismatch report refused without writing output
                     let badReportPath = Path.Combine(sb.Root, "bad-report.json")

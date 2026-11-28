@@ -493,6 +493,43 @@ public sealed class MckVNextCommandTests
     }
 
     [Test]
+    public async Task MaterializeInputsRejectsSymlinkEscapeInsideSandbox()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        await using var sb = TestSandbox.Create("mck-vnext-mat-sym-");
+        var kitDir = sb.PathOf("kit");
+        var outsideDir = sb.PathOf("outside");
+        Directory.CreateDirectory(kitDir);
+        Directory.CreateDirectory(outsideDir);
+        var sentinelFile = Path.Combine(outsideDir, "config.json");
+        File.WriteAllText(sentinelFile, """{"preserved":true}""");
+
+        File.WriteAllText(Path.Combine(kitDir, "sym.mck"), """
+            #!case sym-1 Materialize into symlinked subdir
+            #!meta
+            requires = ["runtime.cli.compile-json"]
+            #!in linked/config.json
+            {"overwritten":true}
+            #!expect ok.txt
+            ok
+            """);
+
+        MckVNextApi.TryLoadAndCheckKit(kitDir, null, out var kit, out _).Should().BeTrue();
+        var target = TargetIdentity.Create(TargetKind.Executable, "dummy", Dotnet, []);
+        using var host = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work"), new MckDriverLimits(), CancellationToken.None);
+        var sandbox = host.CreateSandbox();
+        var destDir = Path.Combine(sandbox.Root, "proj");
+        Directory.CreateDirectory(destDir);
+        Directory.CreateSymbolicLink(Path.Combine(destDir, "linked"), outsideDir);
+
+        Action act = () => host.MaterializeInputs(destDir);
+        act.Should().Throw<MckSandboxRefusedException>();
+        File.ReadAllText(sentinelFile).Should().Be("""{"preserved":true}""");
+    }
+
+    [Test]
     public async Task HelpListsAllVNextSubcommands()
     {
         var help = await RunAsync("--help");

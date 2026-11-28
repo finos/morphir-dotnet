@@ -89,7 +89,7 @@ public sealed class MckCaseHost : IDisposable
             throw new MckSandboxRefusedException("kit.materializeInputs requires a destination directory inside a sandbox.");
 
         var fullDest = Path.GetFullPath(destDir);
-        EnsureInsideAnySandbox(fullDest, "kit.materializeInputs");
+        var sandboxRoot = EnsureInsideAnySandbox(fullDest, "kit.materializeInputs");
         Directory.CreateDirectory(fullDest);
 
         foreach (var input in _case.InputsList)
@@ -100,6 +100,9 @@ public sealed class MckCaseHost : IDisposable
             var targetFile = Path.GetFullPath(Path.Combine(fullDest, input.Path.Replace('/', Path.DirectorySeparatorChar)));
             if (!IsConfined(fullDest, targetFile))
                 throw new MckSandboxRefusedException($"Input path '{input.Path}' escapes destination directory.");
+
+            CheckNoSymlinkEscape(fullDest, targetFile, "kit.materializeInputs");
+            CheckNoSymlinkEscape(sandboxRoot, targetFile, "kit.materializeInputs");
 
             var parent = Path.GetDirectoryName(targetFile);
             if (!string.IsNullOrEmpty(parent))
@@ -307,22 +310,37 @@ public sealed class MckCaseHost : IDisposable
 
     internal static void CheckNoSymlinkEscape(string root, string candidate, string opName)
     {
-        // Walk existing ancestor directories and the target itself to reject symlink escapes.
+        // Walk existing ancestor directories and the target itself (including dangling symlinks) to reject symlink escapes.
         var fullRoot = Path.GetFullPath(root);
         var current = Path.GetFullPath(candidate);
         while (!string.IsNullOrEmpty(current) && current.Length >= fullRoot.Length)
         {
-            if (File.Exists(current))
+            var fileInfo = new FileInfo(current);
+            if (fileInfo.LinkTarget is not null)
             {
-                var target = new FileInfo(current).ResolveLinkTarget(returnFinalTarget: true);
-                if (target is not null && !IsConfined(fullRoot, target.FullName))
+                var target = fileInfo.ResolveLinkTarget(returnFinalTarget: true);
+                var resolvedPath = target?.FullName
+                    ?? Path.GetFullPath(
+                        Path.IsPathRooted(fileInfo.LinkTarget)
+                            ? fileInfo.LinkTarget
+                            : Path.Combine(Path.GetDirectoryName(current) ?? fullRoot, fileInfo.LinkTarget));
+                if (!IsConfined(fullRoot, resolvedPath))
                     throw new MckSandboxRefusedException($"{opName}: symlink '{current}' escapes sandbox root.");
             }
             else if (Directory.Exists(current))
             {
-                var target = new DirectoryInfo(current).ResolveLinkTarget(returnFinalTarget: true);
-                if (target is not null && !IsConfined(fullRoot, target.FullName))
-                    throw new MckSandboxRefusedException($"{opName}: directory symlink '{current}' escapes sandbox root.");
+                var dirInfo = new DirectoryInfo(current);
+                if (dirInfo.LinkTarget is not null)
+                {
+                    var target = dirInfo.ResolveLinkTarget(returnFinalTarget: true);
+                    var resolvedPath = target?.FullName
+                        ?? Path.GetFullPath(
+                            Path.IsPathRooted(dirInfo.LinkTarget)
+                                ? dirInfo.LinkTarget
+                                : Path.Combine(Path.GetDirectoryName(current) ?? fullRoot, dirInfo.LinkTarget));
+                    if (!IsConfined(fullRoot, resolvedPath))
+                        throw new MckSandboxRefusedException($"{opName}: directory symlink '{current}' escapes sandbox root.");
+                }
             }
 
             if (string.Equals(current, fullRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
@@ -332,14 +350,14 @@ public sealed class MckCaseHost : IDisposable
         }
     }
 
-    private void EnsureInsideAnySandbox(string fullPath, string opName)
+    private string EnsureInsideAnySandbox(string fullPath, string opName)
     {
         foreach (var root in _sandboxRoots)
         {
             if (IsConfined(root, fullPath))
             {
                 CheckNoSymlinkEscape(root, fullPath, opName);
-                return;
+                return root;
             }
         }
 

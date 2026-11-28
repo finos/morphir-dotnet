@@ -13,28 +13,38 @@ open CsToml
 open CsToml.Values
 
 /// <summary>A validated, loaded MCK vNext kit (single file or directory) with its deterministic SHA-256 digest.</summary>
-type LoadedMckKit =
-    {
-        KitRoot: string
-        InputPath: string
-        Files: MckFile list
-        KitDigest: string
-        Vocabulary: CapabilityVocabulary
-    }
+/// <remarks>Constructed solely by <c>MckParser.loadAndCheckKit</c> / <c>MckVNextApi.TryLoadAndCheckKit</c> so callers cannot forge unchecked kits.</remarks>
+[<Sealed>]
+type LoadedMckKit internal (kitRoot: string, inputPath: string, files: MckFile list, kitDigest: string, vocabulary: CapabilityVocabulary) =
+    let allCases = files |> List.collect (fun file -> file.Cases)
+
+    /// <summary>Root directory of the validated kit.</summary>
+    member _.KitRoot = kitRoot
+
+    /// <summary>Resolved input path (<c>.mck</c> file or kit directory) passed to the loader.</summary>
+    member _.InputPath = inputPath
+
+    /// <summary>Parsed <c>.mck</c> files in deterministic order.</summary>
+    member _.Files = files
+
+    /// <summary>Deterministic SHA-256 digest of the validated kit.</summary>
+    member _.KitDigest = kitDigest
+
+    /// <summary>Capability vocabulary used to validate the kit.</summary>
+    member _.Vocabulary = vocabulary
 
     /// <summary>All cases across all files in deterministic order.</summary>
-    member this.AllCases: MckCase list =
-        this.Files |> List.collect (fun file -> file.Cases)
+    member _.AllCases: MckCase list = allCases
 
     /// <summary>For C# callers: all cases across all files in deterministic order.</summary>
-    member this.AllCasesList: IReadOnlyList<MckCase> =
-        List.toArray this.AllCases :> IReadOnlyList<MckCase>
+    member _.AllCasesList: IReadOnlyList<MckCase> =
+        List.toArray allCases :> IReadOnlyList<MckCase>
 
     /// <summary>For C# callers: all parsed files in deterministic order.</summary>
-    member this.FilesList: IReadOnlyList<MckFile> =
-        List.toArray this.Files :> IReadOnlyList<MckFile>
+    member _.FilesList: IReadOnlyList<MckFile> =
+        List.toArray files :> IReadOnlyList<MckFile>
 
-    override this.ToString() = $"LoadedMckKit({this.Files.Length} files, {this.AllCases.Length} cases, {this.KitDigest})"
+    override _.ToString() = $"LoadedMckKit({files.Length} files, {allCases.Length} cases, {kitDigest})"
 
 /// <summary>Pure <c>.mck</c> lexer, parser, byte materializer, kit loader, and offline checker.</summary>
 [<RequireQualifiedAccess>]
@@ -1174,11 +1184,4 @@ module MckParser =
                         let parsedList = List.ofSeq parsedFiles
                         let digest = computeKitDigest kitRoot (List.ofSeq rawFiles) parsedList
 
-                        Ok
-                            {
-                                KitRoot = kitRoot
-                                InputPath = fullInput
-                                Files = parsedList
-                                KitDigest = digest
-                                Vocabulary = vocab
-                            }
+                        Ok(LoadedMckKit(kitRoot, fullInput, parsedList, digest, vocab))
