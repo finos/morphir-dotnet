@@ -498,19 +498,7 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
             File.Delete(obsPath);
 
         // Run the user-supplied binding harness command with MCK_WORK_DIR set
-        var (shellExe, shellArgs) = OperatingSystem.IsWindows()
-            ? ("cmd.exe", new[] { "/c", execCmd })
-            : ("/bin/sh", new[] { "-c", execCmd });
-
-        var psi = new ProcessStartInfo(shellExe)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        foreach (var arg in shellArgs)
-            psi.ArgumentList.Add(arg);
-        psi.Environment["MCK_WORK_DIR"] = workDir;
+        var psi = BuildExecStartInfo(execCmd, workDir, OperatingSystem.IsWindows());
 
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start --exec command: {execCmd}");
         try
@@ -546,6 +534,37 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
 
         _stdout(MckVNextApi.FormatReportJson(report));
         return report.Qualified ? 0 : 1;
+    }
+
+    internal static ProcessStartInfo BuildExecStartInfo(string execCmd, string workDir, bool isWindows)
+    {
+        ProcessStartInfo psi;
+        if (isWindows)
+        {
+            // cmd.exe does not parse CommandLineToArgvW backslash-escaped quotes from ProcessStartInfo.ArgumentList;
+            // /d disables AutoRun and /s /c "..." strips only the outer quotes while preserving internal quotes verbatim.
+            psi = new ProcessStartInfo("cmd.exe")
+            {
+                Arguments = $"/d /s /c \"{execCmd}\"",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+        }
+        else
+        {
+            psi = new ProcessStartInfo("/bin/sh")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(execCmd);
+        }
+
+        psi.Environment["MCK_WORK_DIR"] = workDir;
+        return psi;
     }
 
     private static bool KitHasMepCapabilities(LoadedMckKit kit) =>

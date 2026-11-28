@@ -369,6 +369,24 @@ public sealed class MckVNextCommandTests
     }
 
     [Test]
+    public void BuildExecStartInfoPreservesQuotedPathsForWindowsCmdAndUnixShell()
+    {
+        const string cmd = "\"C:\\Program Files\\dotnet\\dotnet.exe\" exec \"D:\\work dir\\helper.dll\" \"D:\\work dir\\template.json\"";
+        const string workDir = "D:\\work dir\\out";
+
+        var winPsi = MckRunCommand.BuildExecStartInfo(cmd, workDir, isWindows: true);
+        winPsi.FileName.Should().Be("cmd.exe");
+        winPsi.ArgumentList.Should().BeEmpty("Windows cmd.exe must receive raw /d /s /c Arguments rather than backslash-escaped ArgumentList entries");
+        winPsi.Arguments.Should().Be($"/d /s /c \"{cmd}\"");
+        winPsi.Environment["MCK_WORK_DIR"].Should().Be(workDir);
+
+        var unixPsi = MckRunCommand.BuildExecStartInfo(cmd, workDir, isWindows: false);
+        unixPsi.FileName.Should().Be("/bin/sh");
+        unixPsi.ArgumentList.Should().Equal("-c", cmd);
+        unixPsi.Environment["MCK_WORK_DIR"].Should().Be(workDir);
+    }
+
+    [Test]
     public async Task MaterializeInputsRejectsSymlinkEscapeInsideSandbox()
     {
         if (OperatingSystem.IsWindows())
