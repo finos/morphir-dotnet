@@ -443,6 +443,11 @@ module MckComparators =
                 None
             else
                 Some $"at {path}: expected \"{ls}\", found \"{rs}\""
+        | JNumber ln, JNumber rn ->
+            if String.Equals(canonicalJsonNumber ln, canonicalJsonNumber rn, StringComparison.Ordinal) then
+                None
+            else
+                Some $"at {path}: expected {ln}, found {rn}"
         | _ when left = right -> None
         | _ -> Some $"at {path}: expected {toJsonText false left}, found {toJsonText false right}"
 

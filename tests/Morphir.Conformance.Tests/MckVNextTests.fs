@@ -663,7 +663,11 @@ ef bb bf 7b 7d
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"a":1}""") (Encoding.UTF8.GetBytes """{"a":1,"a":1}""")) "duplicate IR object member fails cleanly"
 
                 // Standalone non-object IR v4 node (e.g. FQName string) compares cleanly without throwing
-                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "\"morphir/SDK:basics#bool\"") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/sdk:basics#bool","args":[]}}""")) "standalone string IR node compares cleanly")
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes "\"morphir/SDK:basics#bool\"") (Encoding.UTF8.GetBytes """{"Reference":{"fqname":"morphir/sdk:basics#bool","args":[]}}""")) "standalone string IR node compares cleanly"
+
+                // IR numeric values compare independently of JSON spelling (e.g. v3 FloatLiteral 1.0 vs 1 vs 1e0)
+                Expect.isOk (MckComparators.compareIrSemantic (Some "3") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.0]""") (Encoding.UTF8.GetBytes """["FloatLiteral", 1]""")) "IR v3 FloatLiteral 1.0 equals 1"
+                Expect.isError (MckComparators.compareIrSemantic (Some "3") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.0]""") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.5]""")) "IR v3 FloatLiteral 1.0 differs from 1.5")
 
             testCase "html renderer escapes script tags, stays offline, checks report digest, and refuses overwrites" (fun () ->
                 withSandbox (fun sb ->
