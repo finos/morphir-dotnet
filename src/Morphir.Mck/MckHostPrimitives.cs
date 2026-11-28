@@ -25,7 +25,10 @@ public sealed record MckDriverLimits(
     int MaxRecursionDepth = 64,
     int DefaultProcessTimeoutMs = 30_000,
     int MaxProcessTimeoutMs = 120_000,
-    int DefaultMaxStderrBytes = 1024 * 1024)
+    int DefaultMaxStderrBytes = 1024 * 1024,
+    int MaxObservedEvents = 1_024,
+    int MaxObservedDiagnostics = 1_024,
+    int MaxObservationBytes = 4 * 1024 * 1024)
 {
     public TimeSpan EffectiveScriptTimeout => ScriptTimeout ?? TimeSpan.FromSeconds(60);
 }
@@ -47,7 +50,10 @@ public sealed class MckCaseHost : IDisposable
     private readonly List<ObservedEvent> _events = [];
     private readonly List<ObservedDiagnostic> _diagnostics = [];
     private readonly List<string> _writtenActualRelativePaths = [];
+    private long _observationBytes;
     private int _sandboxCounter;
+
+    internal long ObservationBytes => _observationBytes;
 
     public MckCaseHost(
         LoadedMckKit kit,
@@ -265,11 +271,31 @@ public sealed class MckCaseHost : IDisposable
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Observation event name must be non-empty.", nameof(name));
 
+        if (_events.Count >= _limits.MaxObservedEvents)
+            throw new MckDriverTimeoutException($"Observation event count exceeded the limit of {_limits.MaxObservedEvents}.");
+
+        var entryBytes = (long)Encoding.UTF8.GetByteCount(name) + Encoding.UTF8.GetByteCount(payloadJson) + 32L;
+        if (_observationBytes + entryBytes > _limits.MaxObservationBytes)
+            throw new MckDriverTimeoutException($"Cumulative observation storage exceeded the limit of {_limits.MaxObservationBytes} bytes.");
+
+        _observationBytes += entryBytes;
         _events.Add(ObservedEvent.Create(name, payloadJson));
     }
 
     public void AddDiagnostic(string code, string message, string? stage = null, string? cursor = null)
     {
+        if (_diagnostics.Count >= _limits.MaxObservedDiagnostics)
+            throw new MckDriverTimeoutException($"Diagnostic count exceeded the limit of {_limits.MaxObservedDiagnostics}.");
+
+        var entryBytes = (long)Encoding.UTF8.GetByteCount(code)
+            + Encoding.UTF8.GetByteCount(message)
+            + (stage is null ? 0 : Encoding.UTF8.GetByteCount(stage))
+            + (cursor is null ? 0 : Encoding.UTF8.GetByteCount(cursor))
+            + 64L;
+        if (_observationBytes + entryBytes > _limits.MaxObservationBytes)
+            throw new MckDriverTimeoutException($"Cumulative observation storage exceeded the limit of {_limits.MaxObservationBytes} bytes.");
+
+        _observationBytes += entryBytes;
         _diagnostics.Add(ObservedDiagnostic.Create(code, message, stage, cursor));
     }
 

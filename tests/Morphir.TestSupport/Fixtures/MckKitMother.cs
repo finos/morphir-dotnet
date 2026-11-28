@@ -776,4 +776,22 @@ public static class MckObservationsMother
             ctx.observe("noop", { ok: true });
         }
         """;
+
+    /// <summary>Hostile driver that repeatedly observes a reused large payload to exceed cumulative observation storage.</summary>
+    public static string RepeatedLargeObserveDriver() => """
+        export function run(ctx) {
+            const chunk = "a".repeat(256 * 1024);
+            for (let i = 0; i < 64; i++) {
+                ctx.observe("big", chunk);
+            }
+        }
+        """;
+
+    /// <summary>Sentinel JSON document placed outside a sandbox to verify symlink materialization refusal.</summary>
+    public static string SymlinkSentinelConfig() =>
+        new JsonObject { ["preserved"] = true }.ToJsonString();
+
+    /// <summary>Replacement JSON payload inside a symlink-escape test case that must never overwrite the sentinel.</summary>
+    public static string SymlinkReplacementConfig() =>
+        new JsonObject { ["overwritten"] = true }.ToJsonString();
 }

@@ -398,7 +398,8 @@ public sealed class MckVNextCommandTests
         Directory.CreateDirectory(kitDir);
         Directory.CreateDirectory(outsideDir);
         var sentinelFile = Path.Combine(outsideDir, "config.json");
-        File.WriteAllText(sentinelFile, """{"preserved":true}""");
+        var sentinelContent = MckObservationsMother.SymlinkSentinelConfig();
+        File.WriteAllText(sentinelFile, sentinelContent);
 
         File.WriteAllText(
             Path.Combine(kitDir, "sym.mck"),
@@ -406,7 +407,7 @@ public sealed class MckVNextCommandTests
                 "sym-1",
                 "Materialize into symlinked subdir",
                 inputPath: "linked/config.json",
-                inputContent: """{"overwritten":true}""",
+                inputContent: MckObservationsMother.SymlinkReplacementConfig(),
                 expectPath: "ok.txt",
                 expectContent: "ok"));
 
@@ -420,7 +421,7 @@ public sealed class MckVNextCommandTests
 
         Action act = () => host.MaterializeInputs(destDir);
         act.Should().Throw<MckSandboxRefusedException>();
-        File.ReadAllText(sentinelFile).Should().Be("""{"preserved":true}""");
+        File.ReadAllText(sentinelFile).Should().Be(sentinelContent);
     }
 
     [Test]
@@ -564,6 +565,16 @@ public sealed class MckVNextCommandTests
         {
             var rec = engine.ExecuteCase(MckObservationsMother.OversizedSpawnArgsDriver(), "args.js", hostArgs, CancellationToken.None);
             rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"oversized process arg array must be refused before allocation, got {rec.Status}: {rec.ErrorMessage}");
+        }
+
+        // Repeated large ctx.observe payloads must hit the cumulative observation storage bound cleanly
+        var smallObsLimits = new MckDriverLimits(MaxObservationBytes: 512 * 1024);
+        using (var hostObs = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-obs"), smallObsLimits, CancellationToken.None))
+        {
+            var rec = engine.ExecuteCase(MckObservationsMother.RepeatedLargeObserveDriver(), "repeat-obs.js", hostObs, CancellationToken.None);
+            rec.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"repeated large observations must hit cumulative budget, got {rec.Status}: {rec.ErrorMessage}");
+            rec.ErrorMessage!.Value.Should().Contain("Cumulative observation storage");
+            hostObs.ObservationBytes.Should().BeLessThanOrEqualTo(smallObsLimits.MaxObservationBytes);
         }
 
         // Oversized sparse files in a sandbox must be refused before allocation in both ReadBytes and TreeDigest

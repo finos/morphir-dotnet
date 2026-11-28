@@ -366,7 +366,10 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
         if (File.Exists(obsPath))
             File.Delete(obsPath);
 
-        var limits = new MckDriverLimits();
+        // Keep cumulative observations across the entire run well below the verifier's 16 MiB observations.json cap.
+        const long maxRunObservationBytes = 12L * 1024L * 1024L;
+        var baseLimits = new MckDriverLimits();
+        var cumulativeObservationBytes = 0L;
         var records = new List<ObservationRecord>();
 
         foreach (var mckCase in kit.AllCasesList)
@@ -415,8 +418,11 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
             }
 
             _stderr.WriteLine($"mck run: executing {mckCase.Id.Value} ({driverName})");
-            using var host = new MckCaseHost(kit, mckCase, target, workDir, limits, ct);
+            var remainingBudget = (int)Math.Min(baseLimits.MaxObservationBytes, Math.Max(0L, maxRunObservationBytes - cumulativeObservationBytes));
+            var caseLimits = baseLimits with { MaxObservationBytes = remainingBudget };
+            using var host = new MckCaseHost(kit, mckCase, target, workDir, caseLimits, ct);
             var record = _engine.ExecuteCase(driverSource, driverName, host, ct);
+            cumulativeObservationBytes += host.ObservationBytes;
             records.Add(record);
         }
 
