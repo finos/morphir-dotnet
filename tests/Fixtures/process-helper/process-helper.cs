@@ -7,11 +7,16 @@
 // it with `dotnet exec`; nothing compiles it while a test runs. It has no package and writes no lock file.
 //
 // Modes:
-//   write-both <n>         writes n times 'a' to stdout and n times 'b' to stderr, then exits 0
-//   converse               reads one line, writes "got <line>", then reads the rest and writes "rest <rest, trimmed>"
-//   send-ctrl <pid> <0|1>  Windows only: sends CTRL_C_EVENT (0) or CTRL_BREAK_EVENT (1) to the console of <pid>
-//                          and writes "sending <UTC ticks>", then "sent"; or "attach-failed <error>" and exits 2, or
-//                          "generate-failed <error>" and exits 3
+//   write-both <n>                writes n times 'a' to stdout and n times 'b' to stderr, then exits 0
+//   converse                      reads one line, writes "got <line>", then reads the rest and writes "rest <rest, trimmed>"
+//   sleep <ms>                    sleeps <ms> milliseconds without reading stdin or writing stdout, then exits 0
+//   line-then-eof-burst <n>       writes "first-line\n", waits for stdin EOF, writes n bytes of 'a' to stdout, exits 0
+//   mixed-burst                   writes "greeting\nContent-Length: 9\r\n\r\n{\"ok\":1}\nTAIL" in one write, exits 0
+//   flood-no-newline              repeatedly writes 'a' bytes to stdout without any newline until pipe closes
+//   mck-echo-binding              reads MCK_WORK_DIR/index.json, copies in/exec-1/input.json -> actual/exec-1/output.json, writes observations.json
+//   send-ctrl <pid> <0|1>         Windows only: sends CTRL_C_EVENT (0) or CTRL_BREAK_EVENT (1) to the console of <pid>
+//                                 and writes "sending <UTC ticks>", then "sent"; or "attach-failed <error>" and exits 2, or
+//                                 "generate-failed <error>" and exits 3
 
 #:property RestorePackagesWithLockFile=false
 #:property UseAppHost=false
@@ -21,11 +26,17 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 
 return args switch
 {
     ["write-both", var size] => WriteBoth(int.Parse(size, CultureInfo.InvariantCulture)),
     ["converse"] => Converse(),
+    ["sleep", var ms] => SleepMs(int.Parse(ms, CultureInfo.InvariantCulture)),
+    ["line-then-eof-burst", var size] => LineThenEofBurst(int.Parse(size, CultureInfo.InvariantCulture)),
+    ["mixed-burst"] => MixedBurst(),
+    ["flood-no-newline"] => FloodNoNewline(),
+    ["mck-echo-binding"] => MckEchoBinding(),
     ["send-ctrl", var pid, var controlEvent] => OperatingSystem.IsWindows()
         ? ConsoleControl.Send(uint.Parse(pid, CultureInfo.InvariantCulture), uint.Parse(controlEvent, CultureInfo.InvariantCulture))
         : Fail("send-ctrl sends a Windows console control event and runs only on Windows; use kill(pid, SIGINT) elsewhere."),
@@ -52,6 +63,90 @@ static int Converse()
     var rest = Console.In.ReadToEnd();
     Console.Out.WriteLine("rest " + rest.Trim());
     Console.Out.Flush();
+    return 0;
+}
+
+static int SleepMs(int ms)
+{
+    Thread.Sleep(Math.Max(0, ms));
+    return 0;
+}
+
+static int LineThenEofBurst(int size)
+{
+    using var stdout = Console.OpenStandardOutput();
+    stdout.Write("first-line\n"u8);
+    stdout.Flush();
+
+    using var stdin = Console.OpenStandardInput();
+    stdin.CopyTo(Stream.Null);
+
+    var chunk = Encoding.ASCII.GetBytes(new string('a', 4096));
+    var remaining = size;
+    while (remaining > 0)
+    {
+        var toWrite = Math.Min(remaining, chunk.Length);
+        stdout.Write(chunk, 0, toWrite);
+        remaining -= toWrite;
+    }
+    stdout.Flush();
+    return 0;
+}
+
+static int MixedBurst()
+{
+    using var stdout = Console.OpenStandardOutput();
+    stdout.Write("greeting\nContent-Length: 9\r\n\r\n{\"ok\":1}\nTAIL"u8);
+    stdout.Flush();
+    return 0;
+}
+
+static int FloodNoNewline()
+{
+    using var stdout = Console.OpenStandardOutput();
+    var chunk = Encoding.ASCII.GetBytes(new string('a', 4096));
+    try
+    {
+        while (true)
+        {
+            stdout.Write(chunk, 0, chunk.Length);
+            stdout.Flush();
+        }
+    }
+    catch (IOException)
+    {
+        return 0;
+    }
+}
+
+static int MckEchoBinding()
+{
+    var workDir = Environment.GetEnvironmentVariable("MCK_WORK_DIR");
+    if (string.IsNullOrWhiteSpace(workDir))
+        return Fail("MCK_WORK_DIR is not set.");
+
+    var indexPath = Path.Combine(workDir, "index.json");
+    using var indexDoc = JsonDocument.Parse(File.ReadAllBytes(indexPath));
+    var digestRaw = indexDoc.RootElement.GetProperty("kitDigest").GetRawText();
+    var claimsRaw = indexDoc.RootElement.GetProperty("claims").GetRawText();
+
+    var actualDir = Path.Combine(workDir, "actual", "exec-1");
+    Directory.CreateDirectory(actualDir);
+    File.Copy(
+        Path.Combine(workDir, "in", "exec-1", "input.json"),
+        Path.Combine(actualDir, "output.json"),
+        overwrite: true);
+
+    var obs = $$"""
+        {
+          "$schema": "https://morphir.finos.org/schemas/mck/0.1.0-preview.1/observations.schema.json",
+          "kitDigest": {{digestRaw}},
+          "target": { "kind": "library-binding", "name": "helper-sample", "path": null, "arguments": [] },
+          "claims": {{claimsRaw}},
+          "records": [{ "caseId": "exec-1", "status": "ok", "outputPath": "actual/exec-1/output.json", "outputDir": null, "diagnostics": [], "events": [], "errorMessage": null }]
+        }
+        """;
+    File.WriteAllText(Path.Combine(workDir, "observations.json"), obs, new UTF8Encoding(false));
     return 0;
 }
 

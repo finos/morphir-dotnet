@@ -602,9 +602,22 @@ public sealed class ManagedProcess : IDisposable
         _maxLineBytes = Math.Max(64, maxLineBytes);
         _ct = ct;
         _scriptDeadlineCt = scriptDeadlineCt;
+        psi.UseShellExecute = false;
+        psi.RedirectStandardInput = true;
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
         _process = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start process '{psi.FileName}'.");
-        _stdout = new BufferedPipeStream(_process.StandardOutput.BaseStream);
-        _stderrPump = Task.Run(PumpStderrAsync);
+        try
+        {
+            _stdout = new BufferedPipeStream(_process.StandardOutput.BaseStream);
+            _stderrPump = Task.Run(PumpStderrAsync);
+        }
+        catch
+        {
+            KillTree();
+            _process.Dispose();
+            throw;
+        }
     }
 
     private CancellationTokenSource CreateBoundedTimeoutCts(int effectiveTimeoutMs)

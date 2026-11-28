@@ -398,13 +398,6 @@ public sealed class MckVNextCommandTests
     [Test]
     public async Task SubprocessStdinWriteEnforcesDeadline()
     {
-        if (OperatingSystem.IsWindows())
-            return;
-
-        var sleepPath = File.Exists("/bin/sleep") ? "/bin/sleep" : "/usr/bin/sleep";
-        if (!File.Exists(sleepPath))
-            return;
-
         await using var sb = TestSandbox.Create("mck-vnext-stdin-deadline-");
         var kitPath = sb.PathOf("stdin.mck");
         File.WriteAllText(kitPath, """
@@ -418,11 +411,11 @@ public sealed class MckVNextCommandTests
             """);
 
         MckVNextApi.TryLoadAndCheckKit(kitPath, null, out var kit, out _).Should().BeTrue();
-        var target = TargetIdentity.Create(TargetKind.Executable, "sleep", sleepPath, ["30"]);
+        var target = TargetIdentity.Create(TargetKind.Executable, "process-helper", Dotnet, ["exec", ProcessHelper.AssemblyPath, "sleep", "30000"]);
         var limits = new MckDriverLimits(DefaultProcessTimeoutMs: 250, MaxProcessTimeoutMs: 500, ScriptTimeout: TimeSpan.FromSeconds(5));
         using var host = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work"), limits, CancellationToken.None);
 
-        // Write more than the OS pipe buffer (~64 KiB on Linux) to a process that never reads stdin -> must hit timeout and kill process tree!
+        // Write more than the OS pipe buffer (~64 KiB on Linux / ~4-64 KiB on Windows) to a process that never reads stdin -> must hit timeout and kill process tree!
         var script = """
             export function run(ctx) {
                 const work = ctx.sandbox.create();
@@ -464,32 +457,11 @@ public sealed class MckVNextCommandTests
 
         var workDir = sb.PathOf("work");
         var reportPath = sb.PathOf("report.json");
+        var execCmd = $"\"{Dotnet}\" exec \"{ProcessHelper.AssemblyPath}\" mck-echo-binding";
 
-        // Write a tiny portable helper using sh (Unix) or skip on Windows if needed; actually check OS:
-        if (!OperatingSystem.IsWindows())
-        {
-            var harness = sb.PathOf("harness.sh");
-            File.WriteAllText(harness, $$"""
-                #!/bin/sh
-                set -eu
-                mkdir -p "$MCK_WORK_DIR/actual/exec-1"
-                cp "$MCK_WORK_DIR/in/exec-1/input.json" "$MCK_WORK_DIR/actual/exec-1/output.json"
-                DIGEST=$(grep -o '"sha256-[0-9a-f]*"' "$MCK_WORK_DIR/index.json" | head -n1)
-                cat > "$MCK_WORK_DIR/observations.json" <<EOF
-                {
-                  "\$schema": "{{MckContract.ObservationsSchemaUrl}}",
-                  "kitDigest": $DIGEST,
-                  "target": { "kind": "library-binding", "name": "sh-sample", "path": null, "arguments": [] },
-                  "claims": { "\$schema": "{{MckContract.ClaimsSchemaUrl}}", "include": ["ir.codec.v4.json"], "exclude": [] },
-                  "records": [{ "caseId": "exec-1", "status": "ok", "outputPath": "actual/exec-1/output.json", "outputDir": null, "diagnostics": [], "events": [], "errorMessage": null }]
-                }
-                EOF
-                """);
-
-            var run = await RunAsync("run", "--kit", kitDir, "--claims", claimsPath, "--out", workDir, "--report", reportPath, "--exec", $"/bin/sh \"{harness}\"");
-            run.ExitCode.Should().Be(0, run.Stderr + "\n" + run.Stdout);
-            File.Exists(reportPath).Should().BeTrue();
-        }
+        var run = await RunAsync("run", "--kit", kitDir, "--claims", claimsPath, "--out", workDir, "--report", reportPath, "--exec", execCmd);
+        run.ExitCode.Should().Be(0, run.Stderr + "\n" + run.Stdout);
+        File.Exists(reportPath).Should().BeTrue();
     }
 
     [Test]
@@ -530,74 +502,34 @@ public sealed class MckVNextCommandTests
     }
 
     [Test]
-    public async Task ManagedProcessWaitExitDrainsRemainingStdoutAndClosesStdinAfterStreamingRead()
+    public void ManagedProcessWaitExitDrainsRemainingStdoutAndClosesStdinAfterStreamingRead()
     {
-        if (OperatingSystem.IsWindows())
-            return;
-
-        await using var sb = TestSandbox.Create("mck-vnext-drain-");
-        var scriptPath = sb.PathOf("chatty.sh");
-        // Prints first line, waits for stdin EOF, then writes >256 KB to stdout (exceeding OS pipe buffer) and exits 0.
-        File.WriteAllText(scriptPath, """
-            #!/bin/sh
-            echo "first-line"
-            cat >/dev/null
-            awk 'BEGIN { for (i = 0; i < 4000; i++) printf "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n" }'
-            """);
-
-        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh")
-        {
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        psi.ArgumentList.Add(scriptPath);
-
-        using var proc = new ManagedProcess(psi, timeoutMs: 5_000, maxStderrBytes: 65_536, CancellationToken.None);
-        var first = proc.ReadLine(2_000);
+        var psi = ProcessHelper.LineThenEofBurst(262_144);
+        using var proc = new ManagedProcess(psi, timeoutMs: 10_000, maxStderrBytes: 65_536, CancellationToken.None);
+        var first = proc.ReadLine(5_000);
         first.Should().Be("first-line");
 
-        var result = proc.WaitExit(5_000);
+        var result = proc.WaitExit(10_000);
         result.ExitCode.Should().Be(0);
         result.TimedOut.Should().BeFalse();
-        result.Stdout.Length.Should().BeGreaterThan(200_000);
+        result.Stdout.Length.Should().Be(262_144);
     }
 
     [Test]
-    public async Task ManagedProcessSharesSingleStdoutBufferAcrossReadLineReadFrameAndReadBytes()
+    public void ManagedProcessSharesSingleStdoutBufferAcrossReadLineReadFrameAndReadBytes()
     {
-        if (OperatingSystem.IsWindows())
-            return;
+        var psi = ProcessHelper.MixedBurst();
+        using var proc = new ManagedProcess(psi, timeoutMs: 10_000, maxStderrBytes: 65_536, CancellationToken.None);
+        proc.ReadLine(5_000).Should().Be("greeting");
 
-        await using var sb = TestSandbox.Create("mck-vnext-mixed-io-");
-        var scriptPath = sb.PathOf("mixed.sh");
-        // Emits a greeting line, a Content-Length frame, and trailing bytes in a single burst.
-        File.WriteAllText(scriptPath, """
-            #!/bin/sh
-            printf 'greeting\nContent-Length: 9\r\n\r\n{"ok":1}\nTAIL'
-            """);
-
-        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh")
-        {
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        psi.ArgumentList.Add(scriptPath);
-
-        using var proc = new ManagedProcess(psi, timeoutMs: 5_000, maxStderrBytes: 65_536, CancellationToken.None);
-        proc.ReadLine(2_000).Should().Be("greeting");
-
-        var frame = proc.ReadFrame(2_000);
+        var frame = proc.ReadFrame(5_000);
         frame.Should().NotBeNull();
         System.Text.Encoding.UTF8.GetString(frame!).Should().Be("{\"ok\":1}\n");
 
         var tail = proc.ReadBytes(16);
         System.Text.Encoding.UTF8.GetString(tail).Should().Be("TAIL");
 
-        var exit = proc.WaitExit(2_000);
+        var exit = proc.WaitExit(5_000);
         exit.ExitCode.Should().Be(0);
     }
 
@@ -626,55 +558,18 @@ public sealed class MckVNextCommandTests
     }
 
     [Test]
-    public async Task ManagedProcessReadLineBoundsLineLengthAndKillsRunawayTarget()
+    public void ManagedProcessReadLineBoundsLineLengthAndKillsRunawayTarget()
     {
-        if (OperatingSystem.IsWindows())
-            return;
-
-        await using var sb = TestSandbox.Create("mck-vnext-maxline-");
-        var scriptPath = sb.PathOf("no-newline.sh");
-        // Continuously streams bytes without ever emitting a newline.
-        File.WriteAllText(scriptPath, """
-            #!/bin/sh
-            while true; do printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; done
-            """);
-
-        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh")
-        {
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        psi.ArgumentList.Add(scriptPath);
-
+        var psi = ProcessHelper.FloodNoNewline();
         using var proc = new ManagedProcess(psi, timeoutMs: 10_000, maxStderrBytes: 65_536, CancellationToken.None, maxLineBytes: 1024);
         Action act = () => proc.ReadLine(10_000);
         act.Should().Throw<MckDriverTimeoutException>().WithMessage("*maximum line length*");
     }
 
     [Test]
-    public async Task ManagedProcessRejectsNegativeAndCapsOversizedTimeoutOverrides()
+    public void ManagedProcessRejectsNegativeAndCapsOversizedTimeoutOverrides()
     {
-        if (OperatingSystem.IsWindows())
-            return;
-
-        await using var sb = TestSandbox.Create("mck-vnext-timeout-override-");
-        var scriptPath = sb.PathOf("silent.sh");
-        File.WriteAllText(scriptPath, """
-            #!/bin/sh
-            sleep 30
-            """);
-
-        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh")
-        {
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        psi.ArgumentList.Add(scriptPath);
-
+        var psi = ProcessHelper.Sleep(30_000);
         using var proc = new ManagedProcess(psi, timeoutMs: 250, maxStderrBytes: 65_536, CancellationToken.None);
 
         // Negative / zero timeout overrides must be rejected rather than disabling CancelAfter (-1 = Timeout.Infinite)
