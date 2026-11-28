@@ -216,23 +216,27 @@ public sealed class MckCaseHost : IDisposable
             50,
             _limits.MaxProcessTimeoutMs);
 
-        if (target.Kind.Equals(TargetKind.WasmModule))
-        {
-            if (string.IsNullOrWhiteSpace(target.PathOrNull))
-                throw new InvalidOperationException("WASM target requires a module path.");
+        return target.Kind.Match<IMckMepSession>(
+            onLibraryBinding: () => throw new InvalidOperationException("Cannot open an MEP session against a library-binding target."),
+            onExecutable: () =>
+            {
+                if (string.IsNullOrWhiteSpace(target.PathOrNull))
+                    throw new InvalidOperationException("Executable target requires an executable path.");
 
-            var wasmSession = WasmMepDriverSession.Open(target.PathOrNull, CreateSandbox().Root, effectiveTimeout, _ct);
-            _mepSessions.Add(wasmSession);
-            return wasmSession;
-        }
+                var proc = SpawnProcess(target.PathOrNull, target.ArgumentsList, CreateSandbox().Root, effectiveTimeout, _limits.DefaultMaxStderrBytes);
+                var stdioSession = new StdioMepDriverSession(proc, effectiveTimeout, _ct);
+                _mepSessions.Add(stdioSession);
+                return stdioSession;
+            },
+            onWasmModule: () =>
+            {
+                if (string.IsNullOrWhiteSpace(target.PathOrNull))
+                    throw new InvalidOperationException("WASM target requires a module path.");
 
-        if (string.IsNullOrWhiteSpace(target.PathOrNull))
-            throw new InvalidOperationException("Executable target requires an executable path.");
-
-        var proc = SpawnProcess(target.PathOrNull, target.ArgumentsList, CreateSandbox().Root, effectiveTimeout, _limits.DefaultMaxStderrBytes);
-        var stdioSession = new StdioMepDriverSession(proc, effectiveTimeout, _ct);
-        _mepSessions.Add(stdioSession);
-        return stdioSession;
+                var wasmSession = WasmMepDriverSession.Open(target.PathOrNull, CreateSandbox().Root, effectiveTimeout, _ct);
+                _mepSessions.Add(wasmSession);
+                return wasmSession;
+            });
     }
 
     // -------------------------------------------------------------------------

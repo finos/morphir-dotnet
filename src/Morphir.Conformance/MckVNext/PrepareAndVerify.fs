@@ -345,6 +345,17 @@ module MckComparators =
             | _ -> JObject withoutAttrs
         | other -> other
 
+    let rec private canonicalJsonOnly (value: IrJson) : IrJson =
+        match value with
+        | JArray items -> JArray(items |> List.map canonicalJsonOnly)
+        | JObject members ->
+            JObject(
+                members
+                |> List.map (fun (k, v) -> k, canonicalJsonOnly v)
+                |> List.sortWith (fun (a, _) (b, _) -> StringComparer.Ordinal.Compare(a, b))
+            )
+        | other -> other
+
     let rec private canonicalIr (isV3: bool) (value: IrJson) : IrJson =
         match tryShortReferenceFqName value with
         | Some fq when not isV3 -> JString(normalizeIrFqName fq)
@@ -372,15 +383,31 @@ module MckComparators =
                                         match v with
                                         | JString s -> JString(normalizeIrFqName s)
                                         | other -> canonicalIr isV3 other
-                                | false, "inputTypes", JArray [] -> JObject []
+                                | false, "inputTypes", JArray [] -> JArray []
                                 | false, "inputTypes", JObject inputs ->
-                                    JObject(
+                                    // Preserve v4 parameter order from document member order; never sort parameters alphabetically.
+                                    JArray(
                                         inputs
-                                        |> List.map (fun (name, tpe) -> name, canonicalIr isV3 tpe)
-                                        |> List.sortWith (fun (a, _) (b, _) -> StringComparer.Ordinal.Compare(a, b))
+                                        |> List.map (fun (name, tpe) -> JArray [ JString name; canonicalIr isV3 tpe ])
                                     )
+                                | false, "DocumentLiteral", _ ->
+                                    // Stop IR-specific rewrites at DocumentLiteral data boundaries.
+                                    canonicalJsonOnly v
                                 | false, "Literal", _ ->
-                                    canonicalIr isV3 (tryNormalizeLiteralNode v)
+                                    match tryNormalizeLiteralNode v with
+                                    | JObject [ "DocumentLiteral", payload ] ->
+                                        JObject [ "DocumentLiteral", canonicalJsonOnly payload ]
+                                    | JObject fields ->
+                                        JObject(
+                                            fields
+                                            |> List.map (fun (lk, lv) ->
+                                                if lk = "DocumentLiteral" then
+                                                    lk, canonicalJsonOnly lv
+                                                else
+                                                    lk, canonicalIr isV3 lv)
+                                            |> List.sortWith (fun (a, _) (b, _) -> StringComparer.Ordinal.Compare(a, b))
+                                        )
+                                    | other -> canonicalIr isV3 other
                                 | true, ("modules" | "types" | "values"), JArray entries when
                                     entries
                                     |> List.forall (function

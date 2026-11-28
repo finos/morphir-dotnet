@@ -473,13 +473,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
 
         var obj = arg.AsObject();
         var kindStr = obj.Get("kind").IsString() ? obj.Get("kind").AsString() : fallback.Kind.WireValue;
-        var kind = kindStr switch
-        {
-            "wasm-module" => TargetKind.WasmModule,
-            "executable" => TargetKind.Executable,
-            "library-binding" => TargetKind.LibraryBinding,
-            _ => fallback.Kind,
-        };
+        var kind = TargetKind.TryParse(kindStr, out var parsedKind, out _) ? parsedKind : fallback.Kind;
         var pathVal = obj.Get("path");
         var path = pathVal.IsString() ? pathVal.AsString() : fallback.PathOrNull;
         var nameVal = obj.Get("name");

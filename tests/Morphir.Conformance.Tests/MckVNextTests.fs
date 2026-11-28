@@ -667,7 +667,20 @@ ef bb bf 7b 7d
 
                 // IR numeric values compare independently of JSON spelling (e.g. v3 FloatLiteral 1.0 vs 1 vs 1e0)
                 Expect.isOk (MckComparators.compareIrSemantic (Some "3") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.0]""") (Encoding.UTF8.GetBytes """["FloatLiteral", 1]""")) "IR v3 FloatLiteral 1.0 equals 1"
-                Expect.isError (MckComparators.compareIrSemantic (Some "3") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.0]""") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.5]""")) "IR v3 FloatLiteral 1.0 differs from 1.5")
+                Expect.isError (MckComparators.compareIrSemantic (Some "3") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.0]""") (Encoding.UTF8.GetBytes """["FloatLiteral", 1.5]""")) "IR v3 FloatLiteral 1.0 differs from 1.5"
+
+                // v4 inputTypes must preserve parameter order (x, y != y, x), while empty [] equals empty {}
+                let paramsXY = Encoding.UTF8.GetBytes """{"inputTypes":{"x":"morphir/SDK:basics#int","y":"morphir/SDK:basics#bool"}}"""
+                let paramsYX = Encoding.UTF8.GetBytes """{"inputTypes":{"y":"morphir/SDK:basics#bool","x":"morphir/SDK:basics#int"}}"""
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") paramsXY paramsXY) "matching parameter order passes"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") paramsXY paramsYX) "reordered v4 inputTypes parameters must fail"
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") (Encoding.UTF8.GetBytes """{"inputTypes":[]}""") (Encoding.UTF8.GetBytes """{"inputTypes":{}}""")) "empty inputTypes [] equals {}"
+
+                // v4 DocumentLiteral payloads must NOT undergo IR Reference/FQName normalization
+                let docLitObj = Encoding.UTF8.GetBytes """{"Literal":{"DocumentLiteral":{"Reference":{"fqname":"morphir/SDK:basics#bool"}}}}"""
+                let docLitStr = Encoding.UTF8.GetBytes """{"Literal":{"DocumentLiteral":"morphir/SDK:basics#bool"}}"""
+                Expect.isOk (MckComparators.compareIrSemantic (Some "4") docLitObj docLitObj) "identical DocumentLiteral matches"
+                Expect.isError (MckComparators.compareIrSemantic (Some "4") docLitObj docLitStr) "DocumentLiteral object payload must not collapse to string")
 
             testCase "html renderer escapes script tags, stays offline, checks report digest, and refuses overwrites" (fun () ->
                 withSandbox (fun sb ->

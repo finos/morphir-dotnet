@@ -602,6 +602,30 @@ public sealed class MckVNextCommandTests
     }
 
     [Test]
+    public async Task ConnectMepRejectsLibraryBindingTargetExhaustively()
+    {
+        await using var sb = TestSandbox.Create("mck-vnext-mep-kind-");
+        var kitDir = sb.PathOf("kit");
+        Directory.CreateDirectory(kitDir);
+        File.WriteAllText(Path.Combine(kitDir, "one.mck"), """
+            #!case mep-kind-1 Reject library binding in ConnectMep
+            #!meta
+            requires = ["mep.0_2.lifecycle"]
+            #!in a.txt
+            a
+            #!expect a.txt
+            a
+            """);
+
+        MckVNextApi.TryLoadAndCheckKit(kitDir, null, out var kit, out _).Should().BeTrue();
+        var libTarget = TargetIdentity.Create(TargetKind.LibraryBinding, "lib", null, []);
+        using var host = new MckCaseHost(kit!, kit!.AllCasesList[0], libTarget, sb.PathOf("work"), new MckDriverLimits(), CancellationToken.None);
+
+        Action act = () => host.ConnectMep(libTarget, 1_000);
+        act.Should().Throw<InvalidOperationException>().WithMessage("*library-binding*");
+    }
+
+    [Test]
     public async Task HelpListsAllVNextSubcommands()
     {
         var help = await RunAsync("--help");

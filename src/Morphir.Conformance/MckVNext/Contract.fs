@@ -612,6 +612,30 @@ type TargetKind =
         | null -> Error "Target kind cannot be null."
         | other -> Error $"Unknown target kind '{other}'."
 
+    /// <summary>For C# callers: tries to parse a wire target kind.</summary>
+    static member TryParse
+        (
+            raw: string | null,
+            [<Out; MaybeNullWhen(false)>] result: byref<TargetKind>,
+            [<Out; MaybeNullWhen(true)>] error: byref<string>
+        ) : bool =
+        match TargetKind.Parse raw with
+        | Ok kind ->
+            result <- kind
+            error <- Unchecked.defaultof<string>
+            true
+        | Error message ->
+            result <- Unchecked.defaultof<TargetKind>
+            error <- message
+            false
+
+    /// <summary>For C# callers: dispatches exhaustively over every target kind.</summary>
+    member this.Match<'T>(onLibraryBinding: Func<'T>, onExecutable: Func<'T>, onWasmModule: Func<'T>) : 'T =
+        match this with
+        | LibraryBinding -> onLibraryBinding.Invoke()
+        | Executable -> onExecutable.Invoke()
+        | WasmModule -> onWasmModule.Invoke()
+
     override this.ToString() = this.WireValue
 
 /// <summary>Identity of the subject under test.</summary>
