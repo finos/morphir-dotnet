@@ -535,7 +535,7 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
         try
         {
             using var session = probeHost.ConnectMep(target, timeoutMs: 10_000);
-            var responseJson = session.Request("morphir.extension.describe", "{\"protocolVersions\":[\"0.2.0-draft.1\",\"0.1\"]}");
+            var responseJson = session.Request("morphir.extension.describe", "{\"protocolVersions\":[\"0.2.0-draft.2\",\"0.2.0-draft.1\",\"0.1\"]}");
             try { session.Notify("morphir.exit", "{}"); } catch { /* ignore */ }
             session.Close(graceMs: 2_000);
 

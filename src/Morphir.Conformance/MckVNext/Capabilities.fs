@@ -293,26 +293,44 @@ module CapabilityResolution =
             // 2. capabilities
             match describeElement.TryGetProperty "capabilities" with
             | true, caps when caps.ValueKind = JsonValueKind.Object ->
-                // 2a. modelTransport
-                match caps.TryGetProperty "modelTransport" with
-                | true, transports when transports.ValueKind = JsonValueKind.Array ->
-                    for item in transports.EnumerateArray() do
+                // 2a. modelTransport (ModelTransportSupport object with `tuples` array, or flat tuple array)
+                let projectTransportTuples (tuples: JsonElement) =
+                    for item in tuples.EnumerateArray() do
                         if item.ValueKind = JsonValueKind.Object then
                             match item.TryGetProperty "codec" with
                             | true, codecEl when codecEl.ValueKind = JsonValueKind.String ->
                                 match codecEl.GetString() with
                                 | "morphir-json" -> addInclude "mep.0_2.model-transport.json"
-                                | "morphir-ion" -> addInclude "mep.0_2.model-transport.ion"
+                                | "ion-binary"
+                                | "morphir-ion"
+                                | "ion-text" -> addInclude "mep.0_2.model-transport.ion"
                                 | _ -> ()
                             | _ -> ()
+
+                match caps.TryGetProperty "modelTransport" with
+                | true, transportObj when transportObj.ValueKind = JsonValueKind.Object ->
+                    match transportObj.TryGetProperty "tuples" with
+                    | true, tuples when tuples.ValueKind = JsonValueKind.Array -> projectTransportTuples tuples
+                    | _ -> ()
+                | true, transports when transports.ValueKind = JsonValueKind.Array ->
+                    projectTransportTuples transports
                 | _ -> ()
 
-                // 2b. modelAccess
+                // 2b. modelAccess (ModelAccessSupport object with non-empty `tuples` array, or legacy `supported: true`)
                 match caps.TryGetProperty "modelAccess" with
                 | true, ma when ma.ValueKind = JsonValueKind.Object ->
-                    match ma.TryGetProperty "supported" with
-                    | true, sup when sup.ValueKind = JsonValueKind.True -> addInclude "mep.0_2.model-access"
-                    | _ -> ()
+                    match ma.TryGetProperty "tuples" with
+                    | true, tuples when tuples.ValueKind = JsonValueKind.Array ->
+                        let hasTupleObject =
+                            tuples.EnumerateArray()
+                            |> Seq.exists (fun item -> item.ValueKind = JsonValueKind.Object)
+
+                        if hasTupleObject then
+                            addInclude "mep.0_2.model-access"
+                    | _ ->
+                        match ma.TryGetProperty "supported" with
+                        | true, sup when sup.ValueKind = JsonValueKind.True -> addInclude "mep.0_2.model-access"
+                        | _ -> ()
                 | _ -> ()
 
                 let projectFeatureMap (rolePrefix: string) (featureMap: JsonElement) =

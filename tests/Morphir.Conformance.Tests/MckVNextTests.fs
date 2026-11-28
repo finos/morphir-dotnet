@@ -361,7 +361,65 @@ let capabilityTests =
                     Expect.equal
                         (claims.Exclude |> List.map (fun c -> c.Value))
                         [ "ext.frontend.ir.feature.types.variables" ]
-                        "vector 2 excludes")
+                        "vector 2 excludes"
+
+                // Wire-accurate MEP ModelTransportSupport + ModelAccessSupport objects with `tuples` and `limits`
+                let wireMepJson =
+                    """{
+                      "claimsVersion": "0.1.0-draft.2",
+                      "protocolVersions": ["0.2.0-draft.2", "0.2.0-draft.1"],
+                      "capabilities": {
+                        "modelTransport": {
+                          "tuples": [
+                            { "operation": "morphir.frontend.compileModel", "profile": "morphir-ir", "codec": "morphir-json", "envelopeVersion": "0.1.0-draft.1", "irVersion": "4.0.0" },
+                            { "operation": "morphir.backend.generateModel", "profile": "morphir-ir", "codec": "ion-binary", "envelopeVersion": "0.1.0-draft.1", "irVersion": "4.0.0" }
+                          ],
+                          "limits": { "maxEncodedBytes": 1048576, "maxDecodedBytes": 524288, "maxDepth": 64, "maxNodes": 10000 },
+                          "guarantees": []
+                        },
+                        "modelAccess": {
+                          "tuples": [
+                            { "protocolVersion": "0.2.0-draft.2", "accessVersion": "0.1.0-draft.1", "operation": "morphir.backend.generateModel", "irVersion": "4.0.0", "profile": "morphir-ir", "codec": "morphir-json", "layout": "document-tree", "contextualEncoding": "plain" }
+                          ],
+                          "limits": { "maxFrameBytes": 32768 }
+                        }
+                      }
+                    }"""
+
+                use wireDoc = JsonDocument.Parse wireMepJson
+
+                match CapabilityResolution.projectMepDescribe wireDoc.RootElement with
+                | Error msg -> failtest msg
+                | Ok claims ->
+                    Expect.equal
+                        (claims.Include |> List.map (fun c -> c.Value))
+                        [
+                            "mep.0_2.lifecycle"
+                            "mep.0_2.model-transport.json"
+                            "mep.0_2.model-transport.ion"
+                            "mep.0_2.model-access"
+                        ]
+                        "wire MEP support objects project transport and access claims"
+
+                // Empty modelAccess.tuples must NOT project mep.0_2.model-access
+                let emptyTuplesJson =
+                    """{
+                      "protocolVersions": ["0.2.0-draft.2"],
+                      "capabilities": {
+                        "modelTransport": { "tuples": [], "limits": { "maxEncodedBytes": 1 } },
+                        "modelAccess": { "tuples": [], "limits": { "maxFrameBytes": 1 } }
+                      }
+                    }"""
+
+                use emptyDoc = JsonDocument.Parse emptyTuplesJson
+
+                match CapabilityResolution.projectMepDescribe emptyDoc.RootElement with
+                | Error msg -> failtest msg
+                | Ok claims ->
+                    Expect.equal
+                        (claims.Include |> List.map (fun c -> c.Value))
+                        [ "mep.0_2.lifecycle" ]
+                        "empty tuples do not project transport or access claims")
 
             testLabel "PlatformSpecific"
             <| testCase "enforces exact prerelease schema URL on claims files" (fun () ->
