@@ -346,6 +346,23 @@ public sealed class MckVNextCommandTests
         excludedRun.ExitCode.Should().Be(1, "--exclude-claim must narrow claims loaded from --claims");
         excludedRun.Stderr.Should().Contain("No cases were selected");
 
+        // External --exec binding that emits narrower claims than requested must be rejected before grading
+        var narrowedClaimsPath = sb.PathOf("narrowed-claims.json");
+        File.WriteAllText(
+            narrowedClaimsPath,
+            MckKitMother.ClaimsJson(MckContract.ClaimsSchemaUrl, ["ir.codec.v4.json.single.value"]));
+        var narrowedReportPath = sb.PathOf("narrowed-report.json");
+        var narrowedExecCmd = $"\"{Dotnet}\" exec \"{ProcessHelper.AssemblyPath}\" mck-echo-binding \"{templatePath}\" \"{narrowedClaimsPath}\"";
+        var narrowedRun = await RunAsync(
+            "run", "--kit", kitDir,
+            "--claims", claimsPath,
+            "--out", sb.PathOf("narrowed-work"),
+            "--report", narrowedReportPath,
+            "--exec", narrowedExecCmd);
+        narrowedRun.ExitCode.Should().Be(1, "external --exec binding must not silently narrow requested claims");
+        narrowedRun.Stderr.Should().Contain("requested capability claims");
+        File.Exists(narrowedReportPath).Should().BeFalse();
+
         // Cancelling --exec terminates the binding process tree promptly instead of leaving a runaway child behind
         using var cancelCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
         var slowCmd = $"\"{Dotnet}\" exec \"{ProcessHelper.AssemblyPath}\" sleep 30000";
@@ -583,6 +600,15 @@ public sealed class MckVNextCommandTests
         {
             var rec = engine.ExecuteCase(MckObservationsMother.EscapedLargeNameObserveDriver(), "escaped-obs.js", hostEscaped, CancellationToken.None);
             rec.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"escaped observation name exceeding JSON byte budget must be refused, got {rec.Status}: {rec.ErrorMessageOrNull}");
+            rec.ErrorMessageOrNull.Should().Contain("Cumulative observation storage");
+        }
+
+        // Quote-heavy structured payloads expand when written as JSON-escaped payloadJson strings and must be budgeted as such
+        var quoteHeavyLimits = new MckDriverLimits(MaxObservationBytes: 128 * 1024);
+        using (var hostQuoteHeavy = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-quote-heavy"), quoteHeavyLimits, CancellationToken.None))
+        {
+            var rec = engine.ExecuteCase(MckObservationsMother.QuoteHeavyObserveDriver(), "quote-heavy.js", hostQuoteHeavy, CancellationToken.None);
+            rec.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"quote-heavy payloadJson exceeding JSON byte budget must be refused, got {rec.Status}: {rec.ErrorMessageOrNull}");
             rec.ErrorMessageOrNull.Should().Contain("Cumulative observation storage");
         }
 

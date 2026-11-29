@@ -306,8 +306,7 @@ public sealed class MckCaseHost : IDisposable
         {
             writer.WriteStartObject();
             writer.WriteString("name", name);
-            writer.WritePropertyName("payload");
-            writer.WriteRawValue(payloadJson, skipInputValidation: true);
+            writer.WriteString("payloadJson", payloadJson);
             writer.WriteEndObject();
         }
 

@@ -804,6 +804,16 @@ public static class MckObservationsMother
         }
         """;
 
+    /// <summary>Hostile driver that observes quote-heavy arrays whose raw JSON fits under the budget but whose string-escaped <c>payloadJson</c> exceeds it.</summary>
+    public static string QuoteHeavyObserveDriver() => """
+        export function run(ctx) {
+            const arr = new Array(2000).fill("");
+            for (let i = 0; i < 16; i++) {
+                ctx.observe("q", arr);
+            }
+        }
+        """;
+
     /// <summary>Sentinel JSON document placed outside a sandbox to verify symlink materialization refusal.</summary>
     public static string SymlinkSentinelConfig() =>
         new JsonObject { ["preserved"] = true }.ToJsonString();

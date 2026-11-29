@@ -177,7 +177,20 @@ type MckVNextApi private () =
             [<Out; MaybeNullWhen(false)>] report: byref<VerificationReport>,
             [<Out; MaybeNullWhen(true)>] error: byref<string>
         ) : bool =
-        match MckWorkspace.verify (kit, workDir, checkUnderclaims, reportPath) with
+        MckVNextApi.TryVerify(kit, workDir, checkUnderclaims, reportPath, null, &report, &error)
+
+    /// <summary>For C# callers: verifies a workspace against a kit and optional requested capability claims, optionally writing <c>report.json</c>.</summary>
+    static member TryVerify
+        (
+            kit: LoadedMckKit,
+            workDir: string,
+            checkUnderclaims: bool,
+            reportPath: string | null,
+            expectedClaims: CapabilityClaimSet | null,
+            [<Out; MaybeNullWhen(false)>] report: byref<VerificationReport>,
+            [<Out; MaybeNullWhen(true)>] error: byref<string>
+        ) : bool =
+        match MckWorkspace.verifyWithExpectedClaims (kit, workDir, checkUnderclaims, reportPath, Option.ofObj expectedClaims) with
         | Ok verified ->
             report <- verified
             error <- Unchecked.defaultof<string>

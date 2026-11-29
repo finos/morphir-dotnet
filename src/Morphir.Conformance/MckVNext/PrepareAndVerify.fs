@@ -1690,17 +1690,25 @@ module MckWorkspace =
 
                 checkExpects caseItem.Expectations
 
+    let private claimsMatch (expected: CapabilityClaimSet) (actual: CapabilityClaimSet) : bool =
+        let normalize (ids: CapabilityId list) =
+            ids |> List.map (fun c -> c.Value) |> Set.ofList
+
+        normalize expected.Include = normalize actual.Include
+        && normalize expected.Exclude = normalize actual.Exclude
+
     /// <summary>
     /// Independently reloads and verifies <c>&lt;work&gt;/observations.json</c> against <paramref name="kit"/>,
-    /// checks digest, inventory, and path confinement, grades every case, and optionally writes <c>report.json</c>.
+    /// checks digest, optional requested claims, inventory, and path confinement, grades every case, and optionally writes <c>report.json</c>.
     /// </summary>
-    [<CompiledName("Verify")>]
-    let verify
+    [<CompiledName("VerifyWithExpectedClaims")>]
+    let verifyWithExpectedClaims
         (
             kit: LoadedMckKit,
             workDir: string,
             checkUnderclaims: bool,
-            reportPath: string | null
+            reportPath: string | null,
+            expectedClaims: CapabilityClaimSet option
         ) : Result<VerificationReport, string> =
         let fullWork = Path.GetFullPath workDir
         let obsPath = Path.Combine(fullWork, "observations.json")
@@ -1713,6 +1721,12 @@ module MckWorkspace =
             | Ok obs ->
                 if obs.KitDigest <> kit.KitDigest then
                     Error $"Kit digest mismatch: observations recorded '{obs.KitDigest}', kit digest is '{kit.KitDigest}'."
+                elif
+                    match expectedClaims with
+                    | Some expected -> not (claimsMatch expected obs.Claims)
+                    | None -> false
+                then
+                    Error "Observations claims do not match the requested capability claims."
                 else
                     // Check duplicate case IDs & pre-validate all outputPath / outputDir confinement BEFORE reading any files
                     let byCaseId = Dictionary<string, ObservationRecord>(StringComparer.Ordinal)
@@ -1903,3 +1917,17 @@ module MckWorkspace =
                         | p -> MckJsonCodec.writeFileAtomic (p, MckJsonCodec.serializeReport report)
 
                         Ok report
+
+    /// <summary>
+    /// Independently reloads and verifies <c>&lt;work&gt;/observations.json</c> against <paramref name="kit"/>,
+    /// checks digest, inventory, and path confinement, grades every case, and optionally writes <c>report.json</c>.
+    /// </summary>
+    [<CompiledName("Verify")>]
+    let verify
+        (
+            kit: LoadedMckKit,
+            workDir: string,
+            checkUnderclaims: bool,
+            reportPath: string | null
+        ) : Result<VerificationReport, string> =
+        verifyWithExpectedClaims (kit, workDir, checkUnderclaims, reportPath, None)

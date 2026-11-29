@@ -37,7 +37,8 @@ return args switch
     ["line-then-eof-burst", var size] => LineThenEofBurst(int.Parse(size, CultureInfo.InvariantCulture)),
     ["mixed-burst"] => MixedBurst(),
     ["flood-no-newline"] => FloodNoNewline(),
-    ["mck-echo-binding", var templatePath] => MckEchoBinding(templatePath),
+    ["mck-echo-binding", var templatePath] => MckEchoBinding(templatePath, null),
+    ["mck-echo-binding", var templatePath, var claimsOverridePath] => MckEchoBinding(templatePath, claimsOverridePath),
     ["send-ctrl", var pid, var controlEvent] => OperatingSystem.IsWindows()
         ? ConsoleControl.Send(uint.Parse(pid, CultureInfo.InvariantCulture), uint.Parse(controlEvent, CultureInfo.InvariantCulture))
         : Fail("send-ctrl sends a Windows console control event and runs only on Windows; use kill(pid, SIGINT) elsewhere."),
@@ -120,7 +121,7 @@ static int FloodNoNewline()
     }
 }
 
-static int MckEchoBinding(string templatePath)
+static int MckEchoBinding(string templatePath, string? claimsOverridePath)
 {
     var workDir = Environment.GetEnvironmentVariable("MCK_WORK_DIR");
     if (string.IsNullOrWhiteSpace(workDir))
@@ -152,7 +153,9 @@ static int MckEchoBinding(string templatePath)
     }
 
     obs["kitDigest"] = index["kitDigest"]!.DeepClone();
-    obs["claims"] = index["claims"]!.DeepClone();
+    obs["claims"] = claimsOverridePath is not null
+        ? JsonNode.Parse(File.ReadAllBytes(claimsOverridePath))!
+        : index["claims"]!.DeepClone();
     obs["records"] = records;
     File.WriteAllText(Path.Combine(workDir, "observations.json"), obs.ToJsonString(), new UTF8Encoding(false));
     return 0;

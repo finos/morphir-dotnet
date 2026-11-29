@@ -429,7 +429,7 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
         var obsDoc = ObservationsDocument.Create(kit.KitDigest, target, claims, records);
         MckVNextApi.WriteObservationsAtomic(Path.Combine(workDir, "observations.json"), obsDoc);
 
-        return ReloadKitAndVerify(kitPath, vocab, kit.KitDigest, workDir, checkUnderclaims, reportPath);
+        return ReloadKitAndVerify(kitPath, vocab, kit.KitDigest, claims, workDir, checkUnderclaims, reportPath);
     }
 
     private async Task<int> RunExecWrapperAsync(
@@ -525,13 +525,14 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
             return 1;
         }
 
-        return ReloadKitAndVerify(kitPath, vocab, kit.KitDigest, workDir, checkUnderclaims, reportPath);
+        return ReloadKitAndVerify(kitPath, vocab, kit.KitDigest, claims, workDir, checkUnderclaims, reportPath);
     }
 
     private int ReloadKitAndVerify(
         string kitPath,
         string? vocab,
         string preExecutionKitDigest,
+        CapabilityClaimSet expectedClaims,
         string workDir,
         bool checkUnderclaims,
         string? reportPath)
@@ -550,7 +551,7 @@ public sealed class MckRunCommand : Command, IMckParseErrorHandler
             return 1;
         }
 
-        if (!MckVNextApi.TryVerify(reloadedKit, workDir, checkUnderclaims, reportPath, out var report, out var verifyErr))
+        if (!MckVNextApi.TryVerify(reloadedKit, workDir, checkUnderclaims, reportPath, expectedClaims, out var report, out var verifyErr))
         {
             _stderr.WriteLine($"Error: mck.verify_failed: {verifyErr}");
             return 1;
