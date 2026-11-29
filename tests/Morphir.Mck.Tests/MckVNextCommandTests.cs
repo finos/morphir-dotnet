@@ -216,7 +216,7 @@ public sealed class MckVNextCommandTests
         // `morphir-mck bounded-generation observe` waits on stdin; without closing stdin, readLine hits timeout and kills tree!
         var engine = new JintScriptEngine();
         var record = engine.ExecuteCase(MckObservationsMother.RunawayReadLineDriver(), "timeout.js", host, CancellationToken.None);
-        record.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"expected timeout, got {record.Status}: {record.ErrorMessage}");
+        record.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"expected timeout, got {record.Status}: {record.ErrorMessageOrNull}");
     }
 
     [Test]
@@ -283,7 +283,7 @@ public sealed class MckVNextCommandTests
         // Write more than the OS pipe buffer (~64 KiB on Linux / ~4-64 KiB on Windows) to a process that never reads stdin -> must hit timeout and kill process tree!
         var engine = new JintScriptEngine();
         var record = engine.ExecuteCase(MckObservationsMother.BlockedStdinWriteDriver(), "stdin-timeout.js", host, CancellationToken.None);
-        record.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"expected timeout on blocked stdin write, got {record.Status}: {record.ErrorMessage}");
+        record.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"expected timeout on blocked stdin write, got {record.Status}: {record.ErrorMessageOrNull}");
     }
 
     [Test]
@@ -545,26 +545,26 @@ public sealed class MckVNextCommandTests
         using (var hostCycle = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-cycle"), new MckDriverLimits(), CancellationToken.None))
         {
             var rec = engine.ExecuteCase(MckObservationsMother.CyclicObserveDriver(), "cycle.js", hostCycle, CancellationToken.None);
-            rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"cyclic object must be refused, got {rec.Status}: {rec.ErrorMessage}");
-            rec.ErrorMessage!.Value.Should().Contain("cyclic");
+            rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"cyclic object must be refused, got {rec.Status}: {rec.ErrorMessageOrNull}");
+            rec.ErrorMessageOrNull.Should().Contain("cyclic");
         }
 
         using (var hostDag = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-dag"), new MckDriverLimits(), CancellationToken.None))
         {
             var rec = engine.ExecuteCase(MckObservationsMother.ExponentialDagObserveDriver(), "dag.js", hostDag, CancellationToken.None);
-            rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"exponential DAG must hit serialization budget, got {rec.Status}: {rec.ErrorMessage}");
+            rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"exponential DAG must hit serialization budget, got {rec.Status}: {rec.ErrorMessageOrNull}");
         }
 
         using (var hostSparse = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-sparse"), new MckDriverLimits(), CancellationToken.None))
         {
             var rec = engine.ExecuteCase(MckObservationsMother.OversizedSparseWriteBytesDriver(), "sparse.js", hostSparse, CancellationToken.None);
-            rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"oversized sparse byte array must be refused before allocation, got {rec.Status}: {rec.ErrorMessage}");
+            rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"oversized sparse byte array must be refused before allocation, got {rec.Status}: {rec.ErrorMessageOrNull}");
         }
 
         using (var hostArgs = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-args"), new MckDriverLimits(), CancellationToken.None))
         {
             var rec = engine.ExecuteCase(MckObservationsMother.OversizedSpawnArgsDriver(), "args.js", hostArgs, CancellationToken.None);
-            rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"oversized process arg array must be refused before allocation, got {rec.Status}: {rec.ErrorMessage}");
+            rec.Status.Equals(ObservationStatus.SandboxRefused).Should().BeTrue($"oversized process arg array must be refused before allocation, got {rec.Status}: {rec.ErrorMessageOrNull}");
         }
 
         // Repeated large ctx.observe payloads must hit the cumulative observation storage bound cleanly
@@ -572,8 +572,8 @@ public sealed class MckVNextCommandTests
         using (var hostObs = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-obs"), smallObsLimits, CancellationToken.None))
         {
             var rec = engine.ExecuteCase(MckObservationsMother.RepeatedLargeObserveDriver(), "repeat-obs.js", hostObs, CancellationToken.None);
-            rec.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"repeated large observations must hit cumulative budget, got {rec.Status}: {rec.ErrorMessage}");
-            rec.ErrorMessage!.Value.Should().Contain("Cumulative observation storage");
+            rec.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"repeated large observations must hit cumulative budget, got {rec.Status}: {rec.ErrorMessageOrNull}");
+            rec.ErrorMessageOrNull.Should().Contain("Cumulative observation storage");
             hostObs.ObservationBytes.Should().BeLessThanOrEqualTo(smallObsLimits.MaxObservationBytes);
         }
 
@@ -582,8 +582,8 @@ public sealed class MckVNextCommandTests
         using (var hostEscaped = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-escaped"), escapedObsLimits, CancellationToken.None))
         {
             var rec = engine.ExecuteCase(MckObservationsMother.EscapedLargeNameObserveDriver(), "escaped-obs.js", hostEscaped, CancellationToken.None);
-            rec.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"escaped observation name exceeding JSON byte budget must be refused, got {rec.Status}: {rec.ErrorMessage}");
-            rec.ErrorMessage!.Value.Should().Contain("Cumulative observation storage");
+            rec.Status.Equals(ObservationStatus.Timeout).Should().BeTrue($"escaped observation name exceeding JSON byte budget must be refused, got {rec.Status}: {rec.ErrorMessageOrNull}");
+            rec.ErrorMessageOrNull.Should().Contain("Cumulative observation storage");
         }
 
         // Oversized sparse files in a sandbox must be refused before allocation in both ReadBytes and TreeDigest

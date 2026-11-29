@@ -731,6 +731,21 @@ type ObservationRecord =
         ErrorMessage: string option
     }
 
+    /// <summary>For C# callers: optional relative actual output file path as a nullable string.</summary>
+    member this.OutputPathOrNull: string | null = Option.toObj this.OutputPath
+
+    /// <summary>For C# callers: optional relative actual output directory path as a nullable string.</summary>
+    member this.OutputDirOrNull: string | null = Option.toObj this.OutputDir
+
+    /// <summary>For C# callers: optional runner or target error message as a nullable string.</summary>
+    member this.ErrorMessageOrNull: string | null = Option.toObj this.ErrorMessage
+
+    /// <summary>For C# callers: diagnostics as a read-only list.</summary>
+    member this.DiagnosticsList: IReadOnlyList<ObservedDiagnostic> = this.Diagnostics
+
+    /// <summary>For C# callers: observed events as a read-only list.</summary>
+    member this.EventsList: IReadOnlyList<ObservedEvent> = this.Events
+
     /// <summary>For C# callers: creates an observation record.</summary>
     static member Create
         (
