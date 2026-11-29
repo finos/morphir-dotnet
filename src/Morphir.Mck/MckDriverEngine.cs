@@ -79,7 +79,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
                 outputDir: host.OutputDirRelative,
                 diagnostics: host.Diagnostics,
                 events: host.Events,
-                errorMessage: ex.Message);
+                errorMessage: host.BoundErrorMessage(ex.Message));
         }
         catch (MckDriverTimeoutException ex)
         {
@@ -90,7 +90,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
                 outputDir: host.OutputDirRelative,
                 diagnostics: host.Diagnostics,
                 events: host.Events,
-                errorMessage: ex.Message);
+                errorMessage: host.BoundErrorMessage(ex.Message));
         }
         catch (Exception ex) when (ex is StatementsCountOverflowException or TimeoutException or ExecutionCanceledException or OperationCanceledException)
         {
@@ -101,7 +101,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
                 outputDir: host.OutputDirRelative,
                 diagnostics: host.Diagnostics,
                 events: host.Events,
-                errorMessage: $"Driver exceeded execution limit: {ex.Message}");
+                errorMessage: host.BoundErrorMessage($"Driver exceeded execution limit: {ex.Message}"));
         }
         catch (Exception ex) when (ex is MemoryLimitExceededException or RecursionDepthOverflowException)
         {
@@ -112,7 +112,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
                 outputDir: host.OutputDirRelative,
                 diagnostics: host.Diagnostics,
                 events: host.Events,
-                errorMessage: $"Driver exceeded resource limit: {ex.Message}");
+                errorMessage: host.BoundErrorMessage($"Driver exceeded resource limit: {ex.Message}"));
         }
         catch (JavaScriptException jsEx)
         {
@@ -126,7 +126,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
                     outputDir: host.OutputDirRelative,
                     diagnostics: host.Diagnostics,
                     events: host.Events,
-                    errorMessage: sbEx.Message);
+                    errorMessage: host.BoundErrorMessage(sbEx.Message));
             }
 
             if (jsEx.InnerException is MckDriverTimeoutException toEx)
@@ -138,7 +138,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
                     outputDir: host.OutputDirRelative,
                     diagnostics: host.Diagnostics,
                     events: host.Events,
-                    errorMessage: toEx.Message);
+                    errorMessage: host.BoundErrorMessage(toEx.Message));
             }
 
             return ObservationRecord.Create(
@@ -148,7 +148,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
                 outputDir: host.OutputDirRelative,
                 diagnostics: host.Diagnostics,
                 events: host.Events,
-                errorMessage: $"Driver script error: {jsEx.Message}");
+                errorMessage: host.BoundErrorMessage($"Driver script error: {jsEx.Message}"));
         }
         catch (Exception ex)
         {
@@ -159,7 +159,7 @@ public sealed class JintScriptEngine : IMckScriptEngine
                 outputDir: host.OutputDirRelative,
                 diagnostics: host.Diagnostics,
                 events: host.Events,
-                errorMessage: $"Driver execution failed: {ex.Message}");
+                errorMessage: host.BoundErrorMessage($"Driver execution failed: {ex.Message}"));
         }
     }
 

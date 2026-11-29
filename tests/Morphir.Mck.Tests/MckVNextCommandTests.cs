@@ -612,12 +612,21 @@ public sealed class MckVNextCommandTests
             rec.ErrorMessageOrNull.Should().Contain("Cumulative observation storage");
         }
 
+        // Huge exception messages with JSON-escaped characters must be truncated to a bounded encoded size and accounted in ObservationBytes
+        using (var hostHugeErr = new MckCaseHost(kit!, kit!.AllCasesList[0], target, sb.PathOf("work-huge-err"), new MckDriverLimits(), CancellationToken.None))
+        {
+            var rec = engine.ExecuteCase(MckObservationsMother.HugeEscapedErrorDriver(), "huge-err.js", hostHugeErr, CancellationToken.None);
+            rec.Status.Equals(ObservationStatus.Error).Should().BeTrue();
+            rec.ErrorMessageOrNull.Should().NotBeNull();
+            rec.ErrorMessageOrNull!.Should().EndWith("... (truncated)");
+            hostHugeErr.ObservationBytes.Should().BeGreaterThan(0).And.BeLessThanOrEqualTo(16 * 1024);
+        }
+
         // Oversized sparse files in a sandbox must be refused before allocation in both ReadBytes and TreeDigest
         var sparseSandbox = new ConfinedSandbox(sb.PathOf("bounded-sb"), maxFileReadBytes: 1024, maxTreeDigestBytes: 2048);
         Directory.CreateDirectory(sparseSandbox.Root);
         var oversizedPath = Path.Combine(sparseSandbox.Root, "huge.bin");
-        using (var fs = File.Create(oversizedPath))
-            fs.SetLength(4096);
+        MckSparseFileMother.WriteSparseOutput(oversizedPath, 4096);
 
         Action readOversized = () => sparseSandbox.ReadBytes("huge.bin");
         readOversized.Should().Throw<MckSandboxRefusedException>().WithMessage("*maximum read limit*");

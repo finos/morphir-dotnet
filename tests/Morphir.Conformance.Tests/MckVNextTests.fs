@@ -741,11 +741,6 @@ let prepareVerifyAndRenderTests =
 
             testCase "verify bounds oversized actual-output files for structured and exact modes" (fun () ->
                 withSandbox (fun sb ->
-                    let writeSparseFile (path: string) (length: int64) =
-                        Directory.CreateDirectory(Path.GetDirectoryName path) |> ignore
-                        use fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None)
-                        fs.SetLength length
-
                     // 1. Oversized (20 MiB sparse) structured JSON output fails verification cleanly with a bounded size error
                     let jsonKitDir = Path.Combine(sb.Root, "json-kit")
                     Directory.CreateDirectory jsonKitDir |> ignore
@@ -758,7 +753,7 @@ let prepareVerifyAndRenderTests =
 
                     let jsonWork = Path.Combine(sb.Root, "json-work")
                     let bigJsonOut = Path.Combine(jsonWork, "actual", "big-json", "out.json")
-                    writeSparseFile bigJsonOut (20L * 1024L * 1024L)
+                    MckSparseFileMother.WriteSparseOutput(bigJsonOut, 20L * 1024L * 1024L)
 
                     let jsonObs =
                         MckObservationMother.observations
@@ -801,7 +796,7 @@ let prepareVerifyAndRenderTests =
 
                     let exactWork = Path.Combine(sb.Root, "exact-work")
                     let bigExactOut = Path.Combine(exactWork, "actual", "big-exact", "out.txt")
-                    writeSparseFile bigExactOut (20L * 1024L * 1024L)
+                    MckSparseFileMother.WriteSparseOutput(bigExactOut, 20L * 1024L * 1024L)
 
                     let exactObs =
                         MckObservationMother.observations

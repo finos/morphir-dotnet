@@ -814,6 +814,13 @@ public static class MckObservationsMother
         }
         """;
 
+    /// <summary>Hostile driver that throws a large exception message full of JSON-escaped characters (<c>&lt;</c>).</summary>
+    public static string HugeEscapedErrorDriver() => """
+        export function run() {
+            throw new Error("<".repeat(300000));
+        }
+        """;
+
     /// <summary>Sentinel JSON document placed outside a sandbox to verify symlink materialization refusal.</summary>
     public static string SymlinkSentinelConfig() =>
         new JsonObject { ["preserved"] = true }.ToJsonString();
@@ -838,4 +845,21 @@ public static class MckObservationsMother
                 .WithExpectRef("out.txt", refPath)
                 .WithInlineScript(WriteOkOutputDriver()))
             .Build();
+}
+
+/// <summary>
+/// Named fixture provider for oversized sparse output files used by sandbox and verifier boundary tests.
+/// </summary>
+public static class MckSparseFileMother
+{
+    /// <summary>Materializes a zero-filled sparse output file of <paramref name="byteLength"/> bytes at <paramref name="fullPath"/>.</summary>
+    public static void WriteSparseOutput(string fullPath, long byteLength)
+    {
+        var parent = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(parent))
+            Directory.CreateDirectory(parent);
+
+        using var stream = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        stream.SetLength(byteLength);
+    }
 }

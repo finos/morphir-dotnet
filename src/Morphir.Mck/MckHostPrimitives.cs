@@ -291,6 +291,90 @@ public sealed class MckCaseHost : IDisposable
         _diagnostics.Add(ObservedDiagnostic.Create(code, message, stage, cursor));
     }
 
+    internal string BoundErrorMessage(string rawMessage)
+    {
+        const int maxEncodedBytes = 16 * 1024;
+        const string suffix = "... (truncated)";
+        const long envelopeSlack = 32L;
+
+        if (string.IsNullOrEmpty(rawMessage))
+            return string.Empty;
+
+        // Pre-slice so a multi-megabyte exception string is never copied or encoded in full.
+        var truncated = rawMessage.Length > maxEncodedBytes;
+        var candidate = truncated ? rawMessage[..maxEncodedBytes] : rawMessage;
+        var budgetForValue = maxEncodedBytes - (int)envelopeSlack;
+
+        // Binary-search the longest prefix whose JSON-escaped UTF-8 representation fits within maxEncodedBytes.
+        if (TryMeasureEncodedErrorMessage(candidate, budgetForValue, out var exactBytes))
+        {
+            if (truncated)
+            {
+                candidate = FitErrorPrefixWithSuffix(candidate, suffix, budgetForValue, out exactBytes);
+            }
+        }
+        else
+        {
+            candidate = FitErrorPrefixWithSuffix(candidate, suffix, budgetForValue, out exactBytes);
+        }
+
+        _observationBytes += exactBytes + envelopeSlack;
+        return candidate;
+    }
+
+    private static string FitErrorPrefixWithSuffix(string text, string suffix, int budgetBytes, out long exactBytes)
+    {
+        var lo = 0;
+        var hi = text.Length;
+        var best = suffix;
+        TryMeasureEncodedErrorMessage(suffix, budgetBytes, out exactBytes);
+
+        while (lo <= hi)
+        {
+            var mid = lo + ((hi - lo) / 2);
+            // Avoid splitting a UTF-16 surrogate pair.
+            var len = mid;
+            if (len > 0 && len < text.Length && char.IsHighSurrogate(text[len - 1]))
+                len--;
+
+            var probe = text[..len] + suffix;
+            if (TryMeasureEncodedErrorMessage(probe, budgetBytes, out var measured))
+            {
+                best = probe;
+                exactBytes = measured;
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+
+        return best;
+    }
+
+    private static bool TryMeasureEncodedErrorMessage(string message, long maxBytes, out long bytesWritten)
+    {
+        try
+        {
+            using var counter = new BoundedByteCounterStream(maxBytes, (int)Math.Min(int.MaxValue, maxBytes));
+            using (var writer = new Utf8JsonWriter(counter, new JsonWriterOptions { Indented = true }))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("errorMessage", message);
+                writer.WriteEndObject();
+            }
+
+            bytesWritten = counter.BytesWritten;
+            return true;
+        }
+        catch (MckDriverTimeoutException)
+        {
+            bytesWritten = maxBytes;
+            return false;
+        }
+    }
+
     private static long MeasureEncodedEventBytes(string name, string payloadJson, long remainingBytes, int limitBytes)
     {
         if (remainingBytes <= 0)
