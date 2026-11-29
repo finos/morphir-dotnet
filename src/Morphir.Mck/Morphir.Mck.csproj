@@ -10,10 +10,17 @@
     <Description>Internal development Morphir compatibility runner</Description>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Jint" />
     <PackageReference Include="System.CommandLine" />
     <ProjectReference Include="../Morphir.Conformance/Morphir.Conformance.fsproj" />
+    <ProjectReference Include="../Morphir.Extensions.Wasm/Morphir.Extensions.Wasm.csproj" />
+    <ProjectReference Include="../Morphir.Mep/Morphir.Mep.fsproj" />
     <ProjectReference Include="../Morphir.Models/Morphir.Models.fsproj" />
     <ProjectReference Include="../Morphir.Toolchain.IO/Morphir.Toolchain.IO.fsproj" />
     <InternalsVisibleTo Include="Morphir.Mck.Tests" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <IlcArg Include="--substitution" />
+    <IlcArg Include="$(MSBuildProjectDirectory)/Jint.Substitutions.xml" />
   </ItemGroup>
 </Project>

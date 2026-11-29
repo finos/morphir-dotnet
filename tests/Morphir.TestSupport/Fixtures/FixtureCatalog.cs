@@ -1179,6 +1179,43 @@ public static class FixtureCatalog
         public static IReadOnlyList<FixtureEntry> Files { get; } = [SvgDigests, PlayerDigests, RasterDigests, PublicApi, CanvasDigests, SlideDigests];
     }
 
+    /// <summary>MCK vNext parser contract fixtures in <c>tests/Fixtures/MckVNext</c>, by intent.</summary>
+    public static class MckVNext
+    {
+        private const string Provenance = "MckVNext/PROVENANCE.md";
+
+        /// <summary>Grouped MCK vNext cases with defaults, markdown prose, and optional <c>#!end</c>.</summary>
+        public static FixtureEntry GroupedIrCases { get; } = new(
+            "grouped MCK vNext cases with defaults and markdown prose",
+            "MckVNext/01-grouped-ir-cases.mck",
+            "51311d9808522db21b6587b58396926d09b5155d63beae2feee1e0ada12ee193",
+            Provenance);
+
+        /// <summary>MCK vNext case exercising hex encoding, no-eof-newline, CRLF, external ref, and exact trailing blank lines.</summary>
+        public static FixtureEntry BinaryAndExact { get; } = new(
+            "MCK vNext hex, no-eof-newline, crlf, ref, and exact-bytes case",
+            "MckVNext/02-binary-and-exact.mck",
+            "70243a1d79a13d35b9d398b048008a97d9def02ce7d7b016056f8675c359acc2",
+            Provenance);
+
+        /// <summary>Four-byte external binary payload referenced via <c>--ref assets/sample.bin</c> by <see cref="BinaryAndExact"/>.</summary>
+        public static FixtureEntry SampleBinary { get; } = new(
+            "four-byte external binary fixture referenced by 02-binary-and-exact.mck",
+            "MckVNext/assets/sample.bin",
+            "a2162351ac0decad9154b87151d5d9c7e1db55cec75914268e2a5b50ae6ea27d",
+            Provenance);
+
+        /// <summary>MCK vNext case exercising Unix shebang pass-through and custom <c>--end</c> terminators.</summary>
+        public static FixtureEntry ShebangAndCustomEnd { get; } = new(
+            "MCK vNext Unix shebang pass-through and custom --end terminator",
+            "MckVNext/03-shebang-and-custom-end.mck",
+            "508abd212fac87fea696a37fa7f3efc5447f9bb2d3f688fcec11264f2a8112bf",
+            Provenance);
+
+        /// <summary>All MCK vNext parser contract fixtures.</summary>
+        public static IReadOnlyList<FixtureEntry> All { get; } = [GroupedIrCases, BinaryAndExact, SampleBinary, ShebangAndCustomEnd];
+    }
+
     /// <summary>Every file that the catalog owns and serves.</summary>
     public static IReadOnlyCollection<FixtureEntry> All { get; } =
     [
@@ -1186,7 +1223,7 @@ public static class FixtureCatalog
         .. Models.All, .. BoundedOrders.Files, BoundedOrders.ExpandedV4, .. Trees.AcmeDemo, .. Trees.Written,
         .. UpstreamIr.Documents, UpstreamIr.RichModelIon, .. UpstreamIr.KitFeatures, UpstreamIr.IonDraft, UpstreamIr.EscapedNamesInput, .. UpstreamIr.IonReferences, Rfc8785.Text, RdfNQuads.Corpus, RdfXml.Corpus, RdfCanon.Corpus, OkfDocuments.CommonMark,
         WasmHost.Corpus, WasmHost.UnknownNamespaceModule, WasmHost.ExtismEchoModule, .. Context.Files, .. Context.Policy.Files,
-        .. Context.Naming.Files, .. DiagramsMbt.Files, .. DiagramExport.Files, CssColor.NamedColors
+        .. Context.Naming.Files, .. DiagramsMbt.Files, .. DiagramExport.Files, CssColor.NamedColors, .. MckVNext.All
     ];
 
     /// <summary>

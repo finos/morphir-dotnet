@@ -1,0 +1,13 @@
+<linker>
+  <!-- MCK vNext disables Jint CLR reflection interop (AllowClr is off; all host primitives use explicit JsObject/ClrFunction).
+       Stubbing InteropOptions.get_Enabled to false and removing DefaultTypeConverter.BuildDelegate trims the dead CLR
+       interop paths under Native AOT and eliminates call-site IL2026 warnings from Jint. -->
+  <assembly fullname="Jint">
+    <type fullname="Jint.Options/InteropOptions">
+      <method signature="System.Boolean get_Enabled()" body="stub" value="false" />
+    </type>
+    <type fullname="Jint.Runtime.Interop.DefaultTypeConverter">
+      <method signature="System.Linq.Expressions.LambdaExpression BuildDelegate(System.Type,System.Func`3&lt;Jint.Native.JsValue,Jint.Native.JsValue[],Jint.Native.JsValue&gt;,System.Linq.Expressions.Expression)" body="remove" />
+    </type>
+  </assembly>
+</linker>

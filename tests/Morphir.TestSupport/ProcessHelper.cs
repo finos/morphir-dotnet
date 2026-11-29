@@ -35,4 +35,16 @@ public static class ProcessHelper
 
     /// <summary>Reads a line and answers <c>got &lt;line&gt;</c>, then reads to the end and writes <c>rest &lt;rest&gt;</c>.</summary>
     public static ProcessStartInfo Converse() => StartInfo("converse");
+
+    /// <summary>Sleeps for <paramref name="milliseconds"/> without reading stdin or writing stdout.</summary>
+    public static ProcessStartInfo Sleep(int milliseconds) => StartInfo("sleep", milliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    /// <summary>Writes <c>first-line\n</c>, waits for stdin EOF, then writes <paramref name="burstBytes"/> bytes of <c>a</c>.</summary>
+    public static ProcessStartInfo LineThenEofBurst(int burstBytes) => StartInfo("line-then-eof-burst", burstBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    /// <summary>Writes a greeting line, a Content-Length frame, and trailing raw bytes in a single write.</summary>
+    public static ProcessStartInfo MixedBurst() => StartInfo("mixed-burst");
+
+    /// <summary>Repeatedly writes bytes without a newline to stdout until the pipe closes.</summary>
+    public static ProcessStartInfo FloodNoNewline() => StartInfo("flood-no-newline");
 }

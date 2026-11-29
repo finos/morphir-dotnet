@@ -68,6 +68,8 @@
     <EmbeddedResource Include="../Fixtures/MorphirIon/trees/**/*.ion" LogicalName="Morphir.TestSupport.Fixtures/MorphirIon/trees/$([System.String]::Copy('%(RecursiveDir)').Replace('\', '/'))%(Filename)%(Extension)" />
     <EmbeddedResource Include="../Fixtures/MorphirIon/mep/fixtures/plain-ir.json" LogicalName="Morphir.TestSupport.Fixtures/MorphirIon/mep/fixtures/plain-ir.json" />
     <EmbeddedResource Include="../Fixtures/MorphirIon/mep/fixtures/rich-model.ion" LogicalName="Morphir.TestSupport.Fixtures/MorphirIon/mep/fixtures/rich-model.ion" />
+    <EmbeddedResource Include="../Fixtures/MckVNext/*.mck" LogicalName="Morphir.TestSupport.Fixtures/MckVNext/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../Fixtures/MckVNext/assets/sample.bin" LogicalName="Morphir.TestSupport.Fixtures/MckVNext/assets/sample.bin" />
   </ItemGroup>
 
   <!-- The child process of ChildProcess tests and of ConsoleInterrupt: see ProcessHelper. -->
