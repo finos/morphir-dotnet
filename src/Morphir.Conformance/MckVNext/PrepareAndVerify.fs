@@ -153,6 +153,26 @@ module MckComparators =
             else
                 $"{signPrefix}{trimmedDigits}e{adjustedExp.ToString(CultureInfo.InvariantCulture)}"
 
+    let private compareSortedMemberNames (path: string) (lNames: string list) (rNames: string list) : string option =
+        let rec merge (left: string list) (right: string list) (firstExtra: string option) =
+            match left, right with
+            | [], [] -> firstExtra |> Option.map (fun e -> $"at {path}/{e}: unexpected member '{e}'")
+            | l :: _, [] -> Some $"at {path}/{l}: missing expected member '{l}'"
+            | [], r :: _ ->
+                let e = firstExtra |> Option.defaultValue r
+                Some $"at {path}/{e}: unexpected member '{e}'"
+            | l :: lRest, r :: rRest ->
+                let cmp = StringComparer.Ordinal.Compare(l, r)
+
+                if cmp = 0 then
+                    merge lRest rRest firstExtra
+                elif cmp < 0 then
+                    Some $"at {path}/{l}: missing expected member '{l}'"
+                else
+                    merge left rRest (firstExtra |> Option.orElse (Some r))
+
+        merge lNames rNames None
+
     let private jsonEqual (left: JsonElement) (right: JsonElement) : string option =
         let rec cmp (path: string) (l: JsonElement) (r: JsonElement) : string option =
             if l.ValueKind <> r.ValueKind then
@@ -179,13 +199,9 @@ module MckComparators =
                     | Some dup, _ -> Some $"at {path}/{dup}: expected object contains duplicate member '{dup}'"
                     | None, Some dup -> Some $"at {path}/{dup}: actual object contains duplicate member '{dup}'"
                     | None, None ->
-                        let missing = lNames |> List.tryFind (fun n -> not (List.contains n rNames))
-                        let extra = rNames |> List.tryFind (fun n -> not (List.contains n lNames))
-
-                        match missing, extra with
-                        | Some m, _ -> Some $"at {path}/{m}: missing expected member '{m}'"
-                        | None, Some e -> Some $"at {path}/{e}: unexpected member '{e}'"
-                        | None, None ->
+                        match compareSortedMemberNames path lNames rNames with
+                        | Some err -> Some err
+                        | None ->
                             List.zip lp rp
                             |> List.tryPick (fun ((name, lv), (_, rv)) ->
                                 cmp $"{path}/{name}" lv rv)
@@ -606,13 +622,9 @@ module MckComparators =
             | Some dup, _ -> Some $"at {path}/{dup}: expected object contains duplicate member '{dup}'"
             | None, Some dup -> Some $"at {path}/{dup}: actual object contains duplicate member '{dup}'"
             | None, None ->
-                let missing = lNames |> List.tryFind (fun n -> not (List.contains n rNames))
-                let extra = rNames |> List.tryFind (fun n -> not (List.contains n lNames))
-
-                match missing, extra with
-                | Some m, _ -> Some $"at {path}/{m}: missing expected member '{m}'"
-                | None, Some e -> Some $"at {path}/{e}: unexpected member '{e}'"
-                | None, None ->
+                match compareSortedMemberNames path lNames rNames with
+                | Some err -> Some err
+                | None ->
                     List.zip lm rm
                     |> List.tryPick (fun ((name, lv), (_, rv)) ->
                         let childTypedNum =

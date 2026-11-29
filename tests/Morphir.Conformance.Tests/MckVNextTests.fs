@@ -907,6 +907,15 @@ let prepareVerifyAndRenderTests =
                 Expect.isError (MckComparators.compareJson singleMemberObj duplicateMemberObj) "duplicate JSON object member fails cleanly"
                 Expect.isError (MckComparators.compareIrSemantic (Some "4") singleMemberObj duplicateMemberObj) "duplicate IR object member fails cleanly"
 
+                // Wide JSON objects compare member inventories in linear time and distinguish missing vs unexpected members
+                let wideEntries = [ for i in 1..5000 -> $"k{i:D5}", i ]
+                let wideObj = ComparatorFixtureMother.jsonObjectWithInts wideEntries
+                let wideMissing = ComparatorFixtureMother.jsonObjectWithInts (wideEntries |> List.tail)
+                let wideExtra = ComparatorFixtureMother.jsonObjectWithInts (("k00000", 0) :: wideEntries)
+                Expect.isOk (MckComparators.compareJson wideObj wideObj) "wide 5000-member JSON object matches itself"
+                Expect.isError (MckComparators.compareJson wideObj wideMissing) "wide JSON object detects missing member"
+                Expect.isError (MckComparators.compareJson wideObj wideExtra) "wide JSON object detects unexpected member"
+
                 // Standalone non-object IR v4 node (e.g. FQName string) compares cleanly without throwing, including compact tagged and applied References
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.bareTypeRef V4IrNodeMother.sdkBoolFq) (V4IrNodeMother.expandedTypeRef V4IrNodeMother.sdkBoolFq [])) "standalone string IR node compares cleanly"
                 Expect.isOk (MckComparators.compareIrSemantic (Some "4") (V4IrNodeMother.bareTypeRef V4IrNodeMother.sdkBoolFq) (V4IrNodeMother.compactTaggedRef V4IrNodeMother.sdkBoolFq)) "compact tagged Reference matches bare FQName"

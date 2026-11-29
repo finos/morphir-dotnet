@@ -609,23 +609,17 @@ public sealed class MckVNextCommandTests
         Directory.CreateDirectory(assetsDir);
 
         var expectedAssetPath = Path.Combine(assetsDir, "expected.txt");
-        File.WriteAllText(expectedAssetPath, "original\n");
+        File.WriteAllText(expectedAssetPath, MckObservationsMother.ReferencedExpectAssetOriginal());
 
-        var kitText = new MckKitBuilder()
-            .WithCase(c => c
-                .Named("tamper-1", "Referenced fixture tamper check")
-                .WithMeta(requires: ["runtime.cli.compile-json"])
-                .WithInput("in.txt", "input\n")
-                .WithExpectRef("out.txt", "assets/expected.txt")
-                .WithInlineScript(MckObservationsMother.WriteOkOutputDriver()))
-            .Build();
-        File.WriteAllText(Path.Combine(kitDir, "tamper.mck"), kitText);
+        File.WriteAllText(
+            Path.Combine(kitDir, "tamper.mck"),
+            MckObservationsMother.ReferencedExpectTamperKit("tamper-1", "assets/expected.txt"));
 
         var workDir = sb.PathOf("work");
         var reportPath = sb.PathOf("report.json");
         var stdout = new System.Text.StringBuilder();
         var stderr = new StringWriter();
-        var tamperingEngine = new FixtureTamperingEngine(expectedAssetPath, "tampered\n");
+        var tamperingEngine = new FixtureTamperingEngine(expectedAssetPath, MckObservationsMother.ReferencedExpectAssetTampered());
         var runCmd = new MckRunCommand(line => stdout.AppendLine(line), stderr, tamperingEngine);
         var root = new System.CommandLine.RootCommand { runCmd };
 

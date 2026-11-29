@@ -811,4 +811,21 @@ public static class MckObservationsMother
     /// <summary>Replacement JSON payload inside a symlink-escape test case that must never overwrite the sentinel.</summary>
     public static string SymlinkReplacementConfig() =>
         new JsonObject { ["overwritten"] = true }.ToJsonString();
+
+    /// <summary>Original referenced expectation asset content for mid-run kit-tampering regressions.</summary>
+    public static string ReferencedExpectAssetOriginal() => "original\n";
+
+    /// <summary>Tampered replacement content written to a referenced expectation asset mid-run.</summary>
+    public static string ReferencedExpectAssetTampered() => "tampered\n";
+
+    /// <summary>Kit with a single external <c>--ref</c> expectation asset used to verify mid-run kit digest reload.</summary>
+    public static string ReferencedExpectTamperKit(string id, string refPath) =>
+        new MckKitBuilder()
+            .WithCase(c => c
+                .Named(id, "Referenced fixture tamper check")
+                .WithMeta(requires: ["runtime.cli.compile-json"])
+                .WithInput("in.txt", "input\n")
+                .WithExpectRef("out.txt", refPath)
+                .WithInlineScript(WriteOkOutputDriver()))
+            .Build();
 }
