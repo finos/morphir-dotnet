@@ -30,7 +30,7 @@ public class CliDeliveryWorkflowTests
     {
         var steps = Steps(Job(Deployment(), "release"));
         var always = steps.Single(step => Name(step) == "Publish packages to NuGet");
-        always["run"].ToString().Should().Contain("--target PublishLibs PublishExtensionTools");
+        always["run"].ToString().Should().Contain("--target PublishLibs PublishExtensionTools PublishMckTool");
         always.Children.Should().NotContainKey(new YamlScalarNode("if"));
 
         var cli = steps.Single(step => Run(step).Contains("--target PublishCliTool", StringComparison.Ordinal));
@@ -60,9 +60,12 @@ public class CliDeliveryWorkflowTests
     public void TheToolTargetsAreSplitSoTheCliToolCanBeLeftOut()
     {
         var publishing = File.ReadAllText(Path.Combine(TestFixture.GetRepositoryRoot(), "build", "Build.Publishing.cs"));
-        publishing.Should().Contain("Target PublishCliTool").And.Contain("Target PublishExtensionTools");
-        publishing.Should().MatchRegex(@"Target PublishTool => _ => _\s+\.DependsOn\(PublishCliTool, PublishExtensionTools\)",
-            "PublishTool keeps publishing all three tool packages");
+        publishing.Should().Contain("Target PublishCliTool")
+            .And.Contain("Target PublishExtensionTools")
+            .And.Contain("Target PublishMckTool")
+            .And.Contain("PushToolPackage(\"Morphir.Mck\")");
+        publishing.Should().MatchRegex(@"Target PublishTool => _ => _\s+\.DependsOn\(PublishCliTool, PublishExtensionTools, PublishMckTool\)",
+            "PublishTool keeps publishing all four tool packages");
     }
 
     [Test]

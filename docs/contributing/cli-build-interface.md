@@ -9,9 +9,9 @@ lists what the parent can call and what it gets back. The requirements are in th
 
 The deployment workflow (`.github/workflows/deployment.yml`), on a `v*` tag or a manual run:
 
-- always publishes the library packages (`PublishLibs`) and the F# extension tools `Morphir.Frontend.FSharp.Extension`
-  and `Morphir.CodeGeneration.FSharp.Extension` (`PublishExtensionTools`), and creates the GitHub release with the
-  notes from `CHANGELOG.md`;
+- always publishes the library packages (`PublishLibs`), the F# extension tools `Morphir.Frontend.FSharp.Extension`
+  and `Morphir.CodeGeneration.FSharp.Extension` (`PublishExtensionTools`), and the MCK runner tool `Morphir.Mck`
+  (`PublishMckTool`), and creates the GitHub release with the notes from `CHANGELOG.md`;
 - builds and publishes the CLI (the legacy `morphir-<rid>` executables and archives, the `morphirup-<rid>` assets, and
   the `Morphir.Tool` package through `PublishCliTool`) only when the repository variable
   `MORPHIR_DOTNET_CLI_PUBLICATION` is `enabled`.
@@ -163,8 +163,8 @@ attaches one `SHA256SUMS` over the `win-x64`, `win-arm64` and `osx-arm64` toolch
 
 ## The compatibility kit
 
-`morphir-mck` is a separate, development-only tool from finos/morphir. The CLI does not include it. `morphir mck <args>`
-runs it; see [mck](../content/docs/cli/mck.md).
+`morphir-mck` is a separate tool published as the `Morphir.Mck` .NET tool. The CLI does not include it. `morphir mck <args>`
+runs it; see [mck](../content/docs/cli/mck.md) and [morphir-mck](../content/docs/cli/morphir-mck.md).
 
 The helper and `mck` routing do not acquire or install extensions. The parent's merged extension-state and package
 plans in finos/morphir#1150 and #1151 belong to their installer follow-up. Package leases do not change this routing

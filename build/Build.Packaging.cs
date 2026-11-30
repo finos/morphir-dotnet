@@ -196,6 +196,35 @@ partial class Build
                 throw new Exception($"Morphir.CodeGeneration.FSharp.Extension package not found: {backendPackagePath}");
             }
 
+            // The Morphir Compatibility Kit runner: morphir-mck.
+            Serilog.Log.Information("Packing Morphir.Mck as dotnet tool...");
+            DotNetPack(s => s
+                .SetProject(MorphirMckProject)
+                .AddProcessAdditionalArguments(BuildProcessArguments)
+                .SetConfiguration(Configuration)
+                .SetOutputDirectory(OutputDir)
+                .SetProperty("DebugType", "none")
+                .SetProperty("IncludeSymbols", "false"));
+
+            var mckPackagePath = OutputDir / $"Morphir.Mck.{versionString}.nupkg";
+            if (!File.Exists(mckPackagePath))
+            {
+                throw new Exception($"Morphir.Mck package not found: {mckPackagePath}");
+            }
+
+            Serilog.Log.Information("Validating Morphir.Mck tool package structure...");
+            var mckValidation = PackageValidator.ValidateToolPackage(mckPackagePath);
+            if (!mckValidation.IsValid)
+            {
+                Serilog.Log.Error("Morphir.Mck tool package validation failed:");
+                foreach (var error in mckValidation.Errors)
+                {
+                    Serilog.Log.Error($"  - {error}");
+                }
+                throw new Exception("Morphir.Mck tool package validation failed. See errors above.");
+            }
+            Serilog.Log.Information("✓ Morphir.Mck tool package structure validated successfully");
+
             // Validate the tool package structure
             var toolPackagePath = PathHelper.GetToolPackagePath(versionString, OutputDir);
             if (File.Exists(toolPackagePath))
