@@ -75,12 +75,23 @@ partial class Build
         });
 
     /// <summary>
-    /// Publish all three tool packages to NuGet.org: Morphir.Tool and the two F# extension tools.
+    /// Publish the Morphir Compatibility Kit runner tool package, Morphir.Mck (the morphir-mck command), to NuGet.org.
+    /// It is the standalone compatibility runner, not the CLI, so it is always published.
+    /// Requires: --api-key parameter
+    /// Parameters: --nuget-source (default: https://api.nuget.org/v3/index.json)
+    /// </summary>
+    Target PublishMckTool => _ => _
+        .DependsOn(PackTool)
+        .Description("Publish the Morphir.Mck compatibility runner tool package to NuGet.org")
+        .Executes(() => PushToolPackage("Morphir.Mck"));
+
+    /// <summary>
+    /// Publish all four tool packages to NuGet.org: Morphir.Tool, the two F# extension tools, and Morphir.Mck.
     /// Requires: --api-key parameter
     /// </summary>
     Target PublishTool => _ => _
-        .DependsOn(PublishCliTool, PublishExtensionTools)
-        .Description("Publish the Morphir CLI tool and extension tool packages to NuGet.org");
+        .DependsOn(PublishCliTool, PublishExtensionTools, PublishMckTool)
+        .Description("Publish the Morphir CLI tool, extension tools, and MCK runner tool packages to NuGet.org");
 
     /// <summary>Pushes the packed tool package with this id from the output folder.</summary>
     void PushToolPackage(string packageId)

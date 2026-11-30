@@ -67,6 +67,7 @@
         "PublishLocalAll",
         "PublishLocalLibs",
         "PublishLocalTool",
+        "PublishMckTool",
         "PublishRelease",
         "PublishSingleFile",
         "PublishSingleFileUntrimmed",

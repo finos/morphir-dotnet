@@ -36,9 +36,9 @@ env:
 
 # The official Morphir CLI (the morphir-<rid> executables, morphirup and the Morphir.Tool package) is built, qualified
 # and published by finos/morphir from a pinned commit of this repository, through .github/workflows/cli-offering.yml.
-# This workflow publishes the library packages and the F# extension tools. It builds and publishes the CLI only when
-# the repository variable MORPHIR_DOTNET_CLI_PUBLICATION is 'enabled', as a rollback while the parent's channel is
-# not live.
+# This workflow publishes the library packages, the F# extension tools, and the Morphir.Mck tool. It builds and
+# publishes the CLI only when the repository variable MORPHIR_DOTNET_CLI_PUBLICATION is 'enabled', as a rollback while
+# the parent's channel is not live.
 
 jobs:
     validate-version:
@@ -275,7 +275,7 @@ jobs:
             - name: Publish packages to NuGet
               env:
                   NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-              run: ./build.sh --target PublishLibs PublishExtensionTools --api-key "$NUGET_API_KEY" --nuget-source https://api.nuget.org/v3/index.json
+              run: ./build.sh --target PublishLibs PublishExtensionTools PublishMckTool --api-key "$NUGET_API_KEY" --nuget-source https://api.nuget.org/v3/index.json
 
             - name: Publish the Morphir.Tool CLI package to NuGet
               if: ${{ vars.MORPHIR_DOTNET_CLI_PUBLICATION == 'enabled' }}

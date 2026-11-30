@@ -6,8 +6,12 @@
     <RootNamespace>Morphir.Mck</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <IsPackable>false</IsPackable>
-    <Description>Internal development Morphir compatibility runner</Description>
+    <Description>Morphir Compatibility Kit (MCK) .NET runner: check, prepare, run, verify, and render .mck kits, plus wasm-host and bounded-generation runners.</Description>
+    <PackageTags>$(PackageTags);morphir;mck;conformance;compatibility;dotnet-tool</PackageTags>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>morphir-mck</ToolCommandName>
+    <PackageId>Morphir.Mck</PackageId>
+    <RollForward>Major</RollForward>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Jint" />

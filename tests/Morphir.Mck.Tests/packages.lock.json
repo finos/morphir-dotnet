@@ -136,18 +136,6 @@
           "TUnit.Core": "1.85.0"
         }
       },
-      "morphir-mck": {
-        "type": "Project",
-        "dependencies": {
-          "Jint": "[4.18.1, )",
-          "Morphir.Conformance": "[1.0.0, )",
-          "Morphir.Extensions.Wasm": "[1.0.0, )",
-          "Morphir.Mep": "[1.0.0, )",
-          "Morphir.Models": "[1.0.0, )",
-          "Morphir.Toolchain.IO": "[1.0.0, )",
-          "System.CommandLine": "[2.0.15, )"
-        }
-      },
       "morphir.compilation": {
         "type": "Project",
         "dependencies": {
@@ -199,6 +187,18 @@
         "dependencies": {
           "FSharp.Core": "[10.1.403, )",
           "Morphir.Files": "[1.0.0, )"
+        }
+      },
+      "morphir.mck": {
+        "type": "Project",
+        "dependencies": {
+          "Jint": "[4.18.1, )",
+          "Morphir.Conformance": "[1.0.0, )",
+          "Morphir.Extensions.Wasm": "[1.0.0, )",
+          "Morphir.Mep": "[1.0.0, )",
+          "Morphir.Models": "[1.0.0, )",
+          "Morphir.Toolchain.IO": "[1.0.0, )",
+          "System.CommandLine": "[2.0.15, )"
         }
       },
       "morphir.mep": {

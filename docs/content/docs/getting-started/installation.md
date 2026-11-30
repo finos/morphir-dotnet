@@ -175,6 +175,14 @@ Install the Morphir CLI as a global .NET tool. The command is `dotnet-morphir`:
 dotnet tool install --global Morphir.Tool --prerelease
 ```
 
+To run the Morphir Compatibility Kit (`morphir-mck`, also invoked via `morphir mck <args>`), install `Morphir.Mck`:
+
+```bash
+dotnet tool install --global Morphir.Mck --prerelease
+```
+
+See [morphir-mck]({{< relref "/docs/cli/morphir-mck" >}}) for the `check`, `prepare`, `run`, `verify`, `render`, `wasm-host`, and `bounded-generation` commands.
+
 ### Standalone Executable
 
 The standalone `morphir` is one file that carries its .NET runtime, so it needs no .NET SDK or runtime. It is a
@@ -237,10 +245,14 @@ See [scripts/README.md](https://github.com/finos/morphir-dotnet/blob/main/script
 
 ### Local Project Installation
 
-Add the Morphir libraries to your project:
+Add the Morphir libraries you need to your project:
 
 ```bash
 dotnet add package Morphir.Core
+# Optional diagram layout and export packages
+dotnet add package Morphir.Diagrams
+dotnet add package Morphir.Diagrams.Canvas
+dotnet add package Morphir.Diagrams.Slides
 ```
 
 ### Build from Source

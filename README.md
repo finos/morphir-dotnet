@@ -115,9 +115,15 @@ manual download and the standalone `morphir` CLI. If something goes wrong, see
 C#/.NET public types. See the [C# SDK guide](docs/content/docs/sdk/csharp/_index.md)
 for its bounded operation contract and package usage.
 
-`Morphir.Diagrams` reads Mermaid flowcharts and sequence diagrams into
-immutable models and renders them to standalone SVG.
-See the [diagram library guide](src/Morphir.Diagrams/README.md).
+`Morphir.Diagrams` reads Mermaid, PlantUML and BPMN 2.0 diagrams into
+immutable models, renders standalone SVG and offline HTML players, and exposes
+renderer-neutral layouts (`DiagramExport.Layout`). Companion packages
+`Morphir.Diagrams.Canvas` (draw.io, Excalidraw and Obsidian Excalidraw notes),
+`Morphir.Diagrams.Slides` (PowerPoint, OpenDocument, Google Slides and reveal.js)
+and `Morphir.Diagrams.Raster` (PNG, JPEG and animated GIF) export from those
+layouts. See the [diagram library guide](src/Morphir.Diagrams/README.md),
+[Morphir.Diagrams.Canvas](src/Morphir.Diagrams.Canvas/README.md) and
+[Morphir.Diagrams.Slides](src/Morphir.Diagrams.Slides/README.md).
 
 The in-memory [C# generator](docs/content/docs/backends/csharp/_index.md) lowers
 typed classic/v4 libraries as C# 15 (Roslyn syntax trees), immutable
@@ -208,6 +214,8 @@ irm https://raw.githubusercontent.com/finos/morphir-dotnet/main/scripts/install-
 
 ```bash
 dotnet tool install --global Morphir.Tool --prerelease
+# Optional: Morphir Compatibility Kit (MCK) runner (morphir-mck / morphir mck)
+dotnet tool install --global Morphir.Mck --prerelease
 ```
 
 **Verify Installation:**
@@ -215,6 +223,7 @@ dotnet tool install --global Morphir.Tool --prerelease
 ```bash
 morphir --version          # native executable
 dotnet-morphir --version   # .NET tool
+morphir-mck --help         # MCK runner tool
 ```
 
 **Compile F# to Morphir IR:** follow the five-minute [Compile F# guide](https://finos.github.io/morphir-dotnet/docs/getting-started/compile-fsharp/).
@@ -525,8 +534,8 @@ Key targets:
 - `Format` - Format code
 - `CI` - Run full CI pipeline (restore, build, test, lint)
 - `PackLibs` - Pack library projects as NuGet packages
-- `PackTool` - Pack the Morphir CLI as a dotnet tool
-- `PackAll` - Pack all projects (libraries and tool)
+- `PackTool` - Pack the Morphir .NET tool packages (`Morphir.Tool`, F# extension tools, and `Morphir.Mck`)
+- `PackAll` - Pack all projects (libraries and tools)
 - `PublishRelease` - Publish one release profile (requires `--deployment`, and `--rid` except for `dotnet-tool`)
 - `PackRelease` - Pack one release profile into its named archive and launch metadata
 - `PublishSingleFile` - Publish the legacy trimmed single-file release asset (requires `--rid`)
@@ -534,7 +543,7 @@ Key targets:
 - `PublishSingleFileUntrimmed` - Publish untrimmed single-file executable (requires `--rid`)
 - `TestE2E` - Run each group of the black-box tests against a published or packaged target
 - `PublishLibs` - Publish library packages to NuGet
-- `PublishTool` - Publish tool package to NuGet
+- `PublishTool` - Publish tool packages (`Morphir.Tool`, F# extension tools, and `Morphir.Mck`) to NuGet
 - `PublishAll` - Publish all packages to NuGet
 - `PublishLocalLibs` - Publish libraries to local feed
 - `PublishLocalTool` - Install tool locally from package

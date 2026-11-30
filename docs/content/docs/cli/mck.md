@@ -8,12 +8,22 @@ description: "Run the separately installed Morphir Compatibility Kit, morphir-mc
 # mck
 
 `morphir mck <args>` runs `morphir-mck <args>`, the Morphir Compatibility Kit (MCK), the way `dotnet morphir` runs
-`dotnet-morphir`. The kit is a development tool from [finos/morphir](https://github.com/finos/morphir), installed
-separately. This CLI does not include it and installs nothing: without `morphir-mck`, `morphir mck` only says where it
+`dotnet-morphir`. The kit runner is installed separately — either as the `Morphir.Mck` .NET tool from NuGet or built
+from source. This CLI does not include it and installs nothing: without `morphir-mck`, `morphir mck` only says where it
 looked.
 
-The commands and options of the kit are those of `morphir-mck`. See its own help with `morphir mck --help` or
-`morphir-mck --help`.
+```bash
+# Install morphir-mck globally (or omit --global for a local tool manifest)
+dotnet tool install --global Morphir.Mck --prerelease
+
+# Run through morphir mck once morphir-mck is on PATH
+morphir mck --help
+morphir mck check path/to/kit
+```
+
+The commands and options of the kit are those of `morphir-mck` — including the MCK vNext commands (`check`, `prepare`,
+`run`, `verify`, `render`) as well as `wasm-host` and `bounded-generation`. See the
+[morphir-mck reference](./morphir-mck/) or run `morphir mck --help` / `morphir-mck --help`.
 
 ## Synopsis
 
