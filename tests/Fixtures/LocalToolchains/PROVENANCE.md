@@ -7,7 +7,7 @@ publishes it and update this table.
 
 Repository: https://github.com/finos/morphir
 
-Commit: `7b8e6a287437634e67825582cc0b4af2a5dc16df` (finos/morphir#1216, which publishes local-toolchains
+Commit: `b341d1062e3ff60c86ad47f9ca0eb46951740e5b` (finos/morphir#1216, which publishes local-toolchains
 `0.1.0-preview.6`).
 
 | Local file | Upstream path | SHA-256 |
