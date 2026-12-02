@@ -77,7 +77,7 @@ jobs:
             # The release job's assembly: each Windows producer's SHA256SUMS against its own output, then every output
             # flattened once (refusing two different files under one name), the morphirup checksum file and one
             # SHA256SUMS over both Windows toolchains, each read back by sha256sum. A pull request does not pack the
-            # osx-arm64 toolchain (deployment.yml does), so this job requires the two Windows ones only.
+            # osx-arm64, linux-x64 or linux-arm64 toolchains (deployment.yml does), so this job requires the two Windows ones only.
             - name: Write and verify the checksum files, as the release job does
               shell: bash
               run: |

@@ -320,7 +320,7 @@ let setupLocalAsync platform home candidatePath archivePath bundlePath dryRun ct
 let private family = ReleaseBundleDocument.family
 
 // Earlier composed families. A document of one is refused by name, so the user knows to set up again.
-let private earlierFamilies = ["0.1.0-preview.2";"0.1.0-preview.3";"0.1.0-preview.4"]
+let private earlierFamilies = ["0.1.0-preview.2";"0.1.0-preview.3";"0.1.0-preview.4";"0.1.0-preview.5"]
 
 let private schemaOf name (raw: byte array) =
     Syntax.parseJson raw |> reader |> SharedJson.members name |> SharedJson.required name "$schema" |> SharedJson.text "$schema"
@@ -346,7 +346,7 @@ let selected home ct = task {
     return snapshot
 }
 
-/// True for a preview.5 selection pointer. An earlier composed pointer is refused. Any other pointer, such as the
+/// True for a preview.6 selection pointer. An earlier composed pointer is refused. Any other pointer, such as the
 /// historical preview.1 local one, is left to the historical local route and its own reader.
 let isSelected home =
     let pointer = path home LocalCandidateDocument.selectionPath
@@ -356,9 +356,9 @@ let isSelected home =
         refuseEarlier "selection" schema
         schema = ComposedDocuments.schemaFor family "selection"
 
-/// The origin that a refused select or show reports: the origin of the candidate of the preview.5 generation that
-/// select names, or of the preview.5 selection pointer that show reads. None when that document is absent or is not a
-/// preview.5 document that its reader accepts, as for a historical preview.1 generation. Never throws.
+/// The origin that a refused select or show reports: the origin of the candidate of the preview.6 generation that
+/// select names, or of the preview.6 selection pointer that show reads. None when that document is absent or is not a
+/// preview.6 document that its reader accepts, as for a historical preview.1 generation. Never throws.
 let recordedOrigin home (generation: Sha256 option) =
     try
         let file, origin =

@@ -124,7 +124,7 @@ let result command status (candidate: Sha256) =
     ]
     |> JsonText.toBytes
 
-/// A refused setup, select or show: a local-toolchains 0.1.0-preview.5 result. The origin is the origin of the route
+/// A refused setup, select or show: a local-toolchains 0.1.0-preview.6 result. The origin is the origin of the route
 /// or of the generation the command acted on, local-developer or release-checksum.
 let refusal command origin code message =
     Value.Object [

@@ -97,7 +97,7 @@ versions are on the [releases page](https://github.com/finos/morphir/releases), 
 is in `0.5.0-alpha.2` and later.
 ## Setting up a toolchain
 
-### Linux: setup says the platform isn't supported
+### setup says the platform isn't supported
 
 **What you see.**
 
@@ -105,22 +105,23 @@ is in `0.5.0-alpha.2` and later.
   "status": "refused",
   ...
     "code": "setup.platform_mismatch",
-    "message": "Release setup requires an actual Windows x64 or ARM64 manager process."
+    "message": "Release setup requires an actual Windows x64, Windows ARM64, macOS ARM64, Linux x64 or Linux ARM64 manager process."
 ```
 
-The install script also warns, when it installs `morphirup` on Linux, that `setup` will refuse.
+**Why.** You are running on an unsupported platform (Intel macOS `osx-x64`, or musl Linux such as Alpine), under x64
+emulation on Apple silicon, or with an older `morphirup` release before `0.5.0-alpha.7` on Linux (releases before
+`0.5.0-alpha.7` did not include Linux setup toolchains).
 
-**Why.** `setup` doesn't support Linux yet. `morphirup` itself installs and runs there, but there is no toolchain
-for it to set up.
-
-**What to do.** Use Windows or a Mac with Apple silicon for now.
+**What to do.** On GNU/Linux x64 or ARM64 (glibc 2.35+), install `morphirup` `0.5.0-alpha.7` or later. On Apple
+silicon, install the native `osx-arm64` build rather than running an x64 binary under Rosetta. On musl Linux or Intel
+macOS, `morphirup setup` is not supported.
 
 ### run or show says the Home needs setup
 
 **What you see.** One of these, from `morphirup run` or `morphirup show`:
 
 ```text
-morphirup: local.setup_required: This Home was set up with local-toolchains 0.1.0-preview.4, and this morphirup reads only 0.1.0-preview.5. Run morphirup setup --yes again in this Home. ...
+morphirup: local.setup_required: This Home was set up with local-toolchains 0.1.0-preview.5, and this morphirup reads only 0.1.0-preview.6. Run morphirup setup --yes again in this Home. ...
 ```
 
 ```text

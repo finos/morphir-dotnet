@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.5/bundle.schema.json",
+  "$id": "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.6/bundle.schema.json",
   "title": "Release toolchain bundle",
   "description": "The release asset that lists every other asset of one platform's toolchain release: the host candidate and archive, the provider selection, and each provider's release envelope, manifest and archive.",
   "type": "object",
   "properties": {
     "$schema": {
-      "const": "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.5/bundle.schema.json"
+      "const": "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.6/bundle.schema.json"
     },
     "version": {
       "$ref": "https://morphir.finos.org/schemas/toolchains/0.1.0-preview.1/receipt.schema.json#/$defs/semanticVersion"
@@ -19,7 +19,9 @@
       "enum": [
         "win-x64",
         "win-arm64",
-        "osx-arm64"
+        "osx-arm64",
+        "linux-x64",
+        "linux-arm64"
       ]
     },
     "assets": {

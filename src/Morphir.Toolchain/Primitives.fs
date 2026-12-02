@@ -393,12 +393,14 @@ module Platform =
         | Platform.WinArm64 -> true
         | _ -> false
 
-    /// The platforms of a preview.5 local toolchain: the two Windows platforms and macOS ARM64.
+    /// The platforms of a preview.6 local toolchain: Windows x64/ARM64, macOS ARM64, and GNU/Linux x64/ARM64.
     let isLocalToolchain (platform: Platform) =
         match platform with
         | Platform.WinX64
         | Platform.WinArm64
-        | Platform.OsxArm64 -> true
+        | Platform.OsxArm64
+        | Platform.LinuxX64
+        | Platform.LinuxArm64 -> true
         | _ -> false
 
     /// The platform of the running process, if it is one of the eight.

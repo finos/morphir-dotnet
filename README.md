@@ -102,7 +102,7 @@ terminal and run `morphirup --version`; it prints the version you installed.
 | --- | --- | --- |
 | macOS on Apple silicon | Yes | Yes |
 | Windows x64 and ARM64 | Yes | Yes |
-| Linux x64 and ARM64 | Yes | Not yet: `morphirup setup` does not support Linux yet |
+| Linux x64 and ARM64 (glibc 2.35+) | Yes | Yes |
 | macOS on Intel | No | No |
 
 Next, build [your first model](docs/content/docs/getting-started/first-model.md). The

@@ -136,11 +136,11 @@ It prints `True`. Rename the file to `morphirup.exe` and move it into a folder o
 | --- | --- | --- |
 | macOS on Apple silicon | Yes | Yes |
 | Windows x64 and ARM64 | Yes | Yes |
-| Linux x64 and ARM64 | Yes | Not yet: `morphirup setup` does not support Linux yet |
+| Linux x64 and ARM64 (glibc 2.35+) | Yes | Yes |
 | macOS on Intel | No | No |
 
 On Linux, `morphirup` needs glibc 2.35 or later (Ubuntu 22.04, Debian 12 or later). Alpine and other musl
-distributions are not supported. Until `setup` supports Linux, use the standalone `morphir` CLI below.
+distributions are not supported.
 
 The [morphirup reference]({{< relref "/docs/cli/morphirup" >}}) covers the release files and how they are checked.
 If something goes wrong, see [Troubleshooting](../troubleshooting/).

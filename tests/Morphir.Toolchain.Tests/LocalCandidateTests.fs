@@ -1566,10 +1566,10 @@ let private composedInput frontend backend =
         |> fun values -> values @ ["extensions",Value.Object ["selectionSha256",Value.String digest.Text;"frontendId",Value.String frontend;"backendId",Value.String backend]])
     |> JsonText.toBytes
 
-/// A preview.5 candidate that the composed reader accepts, with the given origin.
-let preview5Candidate (origin: string) =
+/// A preview.6 candidate that the composed reader accepts, with the given origin.
+let preview6Candidate (origin: string) =
     let text = System.Text.Encoding.UTF8.GetString(composedInput "org.finos.frontend" "org.finos.backend")
-    System.Text.Encoding.UTF8.GetBytes(text.Replace("0.1.0-preview.2", "0.1.0-preview.5").Replace("local-developer", origin))
+    System.Text.Encoding.UTF8.GetBytes(text.Replace("0.1.0-preview.2", "0.1.0-preview.6").Replace("local-developer", origin))
 
 [<Tests>]
 let composedReaderTests =
@@ -1617,7 +1617,7 @@ let releaseChecksumReaderTests =
     let releaseBytes () =
         let raw = composedInput "org.finos.frontend" "org.finos.backend"
         let text = System.Text.Encoding.UTF8.GetString raw
-        System.Text.Encoding.UTF8.GetBytes(text.Replace("0.1.0-preview.2", "0.1.0-preview.5").Replace("local-developer", "release-checksum"))
+        System.Text.Encoding.UTF8.GetBytes(text.Replace("0.1.0-preview.2", "0.1.0-preview.6").Replace("local-developer", "release-checksum"))
     let workflow = releaseWorkflow
     let proof = Value.Object [
         "repository",Value.String ReleaseBundleDocument.repository;"tag",Value.String "v1.2.3"
@@ -1656,8 +1656,8 @@ let releaseChecksumReaderTests =
             let arm (bytes: byte array) = bytes |> System.Text.Encoding.UTF8.GetString |> fun text -> System.Text.Encoding.UTF8.GetBytes(text.Replace("win-x64","win-arm64"))
             Expect.isError (candidateJson ["morphir.exe"] |> arm |> LocalCandidateDocument.readCandidate) "preview1 unchanged"
             Expect.isError (composedInput "org.finos.frontend" "org.finos.backend" |> arm |> LocalComposedDocument.readCandidate) "preview2 unchanged"
-            let linux = releaseBytes () |> System.Text.Encoding.UTF8.GetString |> fun text -> System.Text.Encoding.UTF8.GetBytes(text.Replace("win-x64","linux-arm64"))
-            Expect.isError (LocalComposedDocument.readReleaseCandidate linux) "only win-x64, win-arm64 and osx-arm64"
+            let musl = releaseBytes () |> System.Text.Encoding.UTF8.GetString |> fun text -> System.Text.Encoding.UTF8.GetBytes(text.Replace("win-x64","linux-musl-arm64"))
+            Expect.isError (LocalComposedDocument.readReleaseCandidate musl) "only win-x64, win-arm64, osx-arm64, linux-x64 and linux-arm64"
         }
         test "preview5 local receipts and pointers preserve origin rather than family defaults" {
             let raw = releaseBytes () |> System.Text.Encoding.UTF8.GetString |> fun text -> System.Text.Encoding.UTF8.GetBytes(text.Replace("release-checksum","local-developer"))
@@ -1710,7 +1710,7 @@ let releaseBundleTests =
         | _ -> role+"-win-x64.zip"
     let bundle source =
         Value.Object [
-            "$schema",Value.String "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.5/bundle.schema.json"
+            "$schema",Value.String "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.6/bundle.schema.json"
             "version",Value.String "0.4.0-alpha.5"; "sourceCommit",Value.String(String('b',40)); "platform",Value.String "win-x64"
             "assets",Value.Array [for role in roles -> Value.Object ["name",Value.String(name role);"url",Value.String(source+name role);"bytes",Value.Number "3";"sha256",Value.String hash;"role",Value.String role]]]
         |> JsonText.toBytes

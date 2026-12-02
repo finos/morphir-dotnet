@@ -15,7 +15,7 @@ type internal ComposedOrigin =
         | ComposedOrigin.LocalDeveloper -> "local-developer"
         | ComposedOrigin.ReleaseChecksum -> "release-checksum"
 
-/// Exact composed host input (preview.2 or preview.5) and its independently selected process identities.
+/// Exact composed host input (preview.2 or preview.6) and its independently selected process identities.
 type LocalComposedCandidate internal (host: LocalHostCandidate, selection: Sha256, frontend: ExtensionId, backend: ExtensionId, origin: ComposedOrigin) =
     /// The host closure with the exact input digest of its candidate.
     member _.Host = host
@@ -52,7 +52,7 @@ module LocalComposedDocument =
     /// The one composed family that morphirup writes and reads.
     let releaseFamily = LocalCandidateDocument.releaseFamily
 
-    /// Reads the isolated preview.5 family without converting earlier local families.
+    /// Reads the isolated preview.6 family without converting earlier local families.
     let readReleaseCandidate (bytes: byte array) : Result<LocalComposedCandidate,ReaderRefusal> =
         readCandidateFor releaseFamily bytes
 
@@ -90,7 +90,7 @@ module internal ReleaseBundleDocument =
     let read bytes : Result<ReleaseBundle,ReaderRefusal> = result {
         let! o = envelope family "bundle" ["version";"sourceCommit";"platform";"assets"] bytes
         let! version = required "version" version o
-        let! platform = required "platform" (tag ["win-x64",Platform.WinX64;"win-arm64",Platform.WinArm64;"osx-arm64",Platform.OsxArm64]) o
+        let! platform = required "platform" (tag ["win-x64",Platform.WinX64;"win-arm64",Platform.WinArm64;"osx-arm64",Platform.OsxArm64;"linux-x64",Platform.LinuxX64;"linux-arm64",Platform.LinuxArm64]) o
         let! commit = required "sourceCommit" text o
         if commit.Length <> 40 || commit |> Seq.exists(fun c -> not (Char.IsAsciiDigit c || c >= 'a' && c <= 'f')) then
             return! refuse ReaderCode.InvalidValue (o.Path.Child "sourceCommit")
@@ -308,8 +308,8 @@ module internal ComposedDocuments =
             "generationSha256",Value.String ((identity: Sha256).Text)
             "receiptSha256",Value.String ((Sha256.ofBytes receiptBytes).Text)
             "receiptPath",Value.String(LocalCandidateDocument.receiptPath identity)] |> JsonText.toBytes
-    /// Reads the selection pointer of the one current family, local-toolchains 0.1.0-preview.5, by its exact $schema.
-    /// A preview.2, preview.3 or preview.4 pointer is refused; nothing converts it.
+    /// Reads the selection pointer of the one current family, local-toolchains 0.1.0-preview.6, by its exact $schema.
+    /// A preview.2, preview.3, preview.4 or preview.5 pointer is refused; nothing converts it.
     let readPointer bytes = result {
         let! o = envelope family "selection" ["origin";"generationSha256";"receiptSha256";"receiptPath"] bytes
         let! origin = required "origin" (tag ["local-developer",ComposedOrigin.LocalDeveloper;"release-checksum",ComposedOrigin.ReleaseChecksum]) o

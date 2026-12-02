@@ -11,7 +11,7 @@ namespace Morphir.Build.Tests.Helpers;
 /// The release job downloads each platform's uploaded outputs into a folder of its own and flattens them into one
 /// release-assets folder. A name that two platforms both upload must hold the same bytes; a per-platform SHA256SUMS is
 /// never copied, so it cannot overwrite another platform's or the final one. One SHA256SUMS is then written over the
-/// toolchain outputs of win-x64, win-arm64 and osx-arm64.
+/// toolchain outputs of win-x64, win-arm64, osx-arm64, linux-x64 and linux-arm64.
 /// </summary>
 // These tests copy, compare and hash files in real folders.
 [Category("PlatformSpecific")]
@@ -78,33 +78,40 @@ public class ReleaseAssetsTests
     }
 
     [Test]
-    public async Task TheChecksumFileCoversTheThreePlatformsOutputsSortedAndNotItself()
+    public async Task TheChecksumFileCoversTheFivePlatformsOutputsSortedAndNotItself()
     {
         await using var sandbox = TestSandbox.Create("release-assets-");
         var x64 = Toolchain(sandbox, "win-x64", ("SHA256SUMS", "x64 sums"));
         var arm64 = Toolchain(sandbox, "win-arm64", ("SHA256SUMS", "arm64 sums"));
         var osx = Toolchain(sandbox, "osx-arm64", ("SHA256SUMS", "osx sums"));
+        var linuxX64 = Toolchain(sandbox, "linux-x64", ("SHA256SUMS", "linux-x64 sums"));
+        var linuxArm64 = Toolchain(sandbox, "linux-arm64", ("SHA256SUMS", "linux-arm64 sums"));
         var assets = sandbox.PathOf("release-assets");
-        ReleaseAssets.Flatten([x64, arm64, osx], assets).Problems.Should().BeEmpty();
+        ReleaseAssets.Flatten([x64, arm64, osx, linuxX64, linuxArm64], assets).Problems.Should().BeEmpty();
         // A file in the folder that no toolchain output uploaded is not listed.
         await File.WriteAllTextAsync(Path.Combine(assets, "morphir-linux-x64"), "linux");
 
-        var result = ReleaseAssets.WriteWindowsToolchainChecksums([x64, arm64, osx], assets);
+        var result = ReleaseAssets.WriteWindowsToolchainChecksums([x64, arm64, osx, linuxX64, linuxArm64], assets);
 
         result.Problems.Should().BeEmpty();
         var lines = (await File.ReadAllTextAsync(Path.Combine(assets, ReleaseAssets.WindowsToolchainChecksumFileName))).Split('\n', StringSplitOptions.RemoveEmptyEntries);
         lines.Select(line => line[66..]).Should().Equal(
+            "morphir-dotnet-1.2.3-self-contained-linux-arm64.tar.gz",
+            "morphir-dotnet-1.2.3-self-contained-linux-x64.tar.gz",
             "morphir-dotnet-1.2.3-self-contained-osx-arm64.tar.gz",
             "morphir-dotnet-1.2.3-self-contained-win-arm64.zip", "morphir-dotnet-1.2.3-self-contained-win-x64.zip",
+            "morphir-toolchain-linux-arm64.json", "morphir-toolchain-linux-x64.json",
             "morphir-toolchain-osx-arm64.json", "morphir-toolchain-win-arm64.json", "morphir-toolchain-win-x64.json",
+            "morphirup-linux-arm64", "morphirup-linux-x64",
             "morphirup-osx-arm64", "morphirup-win-arm64.exe", "morphirup-win-x64.exe");
-        lines[3].Should().Be($"{ReleaseArchive.Sha256(Path.Combine(assets, "morphir-toolchain-osx-arm64.json"))}  morphir-toolchain-osx-arm64.json");
+        lines[7].Should().Be($"{ReleaseArchive.Sha256(Path.Combine(assets, "morphir-toolchain-osx-arm64.json"))}  morphir-toolchain-osx-arm64.json");
+        lines[6].Should().Be($"{ReleaseArchive.Sha256(Path.Combine(assets, "morphir-toolchain-linux-x64.json"))}  morphir-toolchain-linux-x64.json");
     }
 
     [Test]
     public async Task ARunThatProducesOnlyTheWindowsToolchainsNamesThemAndGetsTheirChecksumFile()
     {
-        // The pull request workflow does not pack the osx-arm64 toolchain, so its checksum job names the two it has.
+        // The pull request workflow does not pack the osx-arm64 or Linux toolchains, so its checksum job names the two it has.
         await using var sandbox = TestSandbox.Create("release-assets-");
         var x64 = Toolchain(sandbox, "win-x64");
         var arm64 = Toolchain(sandbox, "win-arm64");
@@ -112,7 +119,7 @@ public class ReleaseAssetsTests
         ReleaseAssets.Flatten([x64, arm64], assets).Problems.Should().BeEmpty();
 
         ReleaseAssets.WriteWindowsToolchainChecksums([x64, arm64], assets).Problems.Should()
-            .HaveCount(2).And.OnlyContain(problem => problem.Contains("osx-arm64"), "the release requires all three");
+            .HaveCount(6).And.OnlyContain(problem => problem.Contains("osx-arm64") || problem.Contains("linux-x64") || problem.Contains("linux-arm64"), "the release requires all five");
         var result = ReleaseAssets.WriteWindowsToolchainChecksums([x64, arm64], assets, ["win-x64", "win-arm64"]);
 
         result.Problems.Should().BeEmpty();
@@ -122,14 +129,16 @@ public class ReleaseAssetsTests
     [Test]
     public void AToolchainPlatformListOutsideTheReleasedPlatformsIsRefused()
     {
-        var refused = () => ReleaseAssets.WriteWindowsToolchainChecksums([], "unused", ["linux-x64"]);
-        refused.Should().Throw<ArgumentException>().WithMessage("*linux-x64*");
+        var refused = () => ReleaseAssets.WriteWindowsToolchainChecksums([], "unused", ["osx-x64"]);
+        refused.Should().Throw<ArgumentException>().WithMessage("*osx-x64*");
     }
 
     [Test]
     [Arguments("win-x64")]
     [Arguments("win-arm64")]
     [Arguments("osx-arm64")]
+    [Arguments("linux-x64")]
+    [Arguments("linux-arm64")]
     public async Task TheWindowsChecksumFileIsNotWrittenWhenAPlatformsBundleOrManagerIsMissing(string missing)
     {
         await using var sandbox = TestSandbox.Create("release-assets-");
@@ -150,17 +159,19 @@ public class ReleaseAssetsTests
     public async Task TheWindowsChecksumFileIsNotWrittenWhenABundleAssetIsMissingOrDiffers()
     {
         // The release SHA256SUMS lists each bundle and every asset it names, with the bundle's digests
-        // (finos/morphir local-toolchains 0.1.0-preview.5, release-bindings).
+        // (finos/morphir local-toolchains 0.1.0-preview.6, release-bindings).
         await using var sandbox = TestSandbox.Create("release-assets-");
         var x64 = Toolchain(sandbox, "win-x64");
         var arm64 = Toolchain(sandbox, "win-arm64");
         var osx = Toolchain(sandbox, "osx-arm64");
+        var linuxX64 = Toolchain(sandbox, "linux-x64");
+        var linuxArm64 = Toolchain(sandbox, "linux-arm64");
         File.Delete(Path.Combine(x64, "morphir-dotnet-1.2.3-self-contained-win-x64.zip"));
         await File.WriteAllTextAsync(Path.Combine(arm64, "morphir-dotnet-1.2.3-self-contained-win-arm64.zip"), "other bytes");
         var assets = sandbox.PathOf("release-assets");
-        ReleaseAssets.Flatten([x64, arm64, osx], assets).Problems.Should().BeEmpty();
+        ReleaseAssets.Flatten([x64, arm64, osx, linuxX64, linuxArm64], assets).Problems.Should().BeEmpty();
 
-        var result = ReleaseAssets.WriteWindowsToolchainChecksums([x64, arm64, osx], assets);
+        var result = ReleaseAssets.WriteWindowsToolchainChecksums([x64, arm64, osx, linuxX64, linuxArm64], assets);
 
         result.Problems.Should().HaveCount(2);
         result.Problems.Should().Contain(problem => problem.Contains("morphir-dotnet-1.2.3-self-contained-win-x64.zip") && problem.Contains("missing"));
@@ -175,10 +186,12 @@ public class ReleaseAssetsTests
         var x64 = Toolchain(sandbox, "win-x64");
         var arm64 = Toolchain(sandbox, "win-arm64", bundlePlatform: "win-x64");
         var osx = Toolchain(sandbox, "osx-arm64");
+        var linuxX64 = Toolchain(sandbox, "linux-x64");
+        var linuxArm64 = Toolchain(sandbox, "linux-arm64");
         var assets = sandbox.PathOf("release-assets");
-        ReleaseAssets.Flatten([x64, arm64, osx], assets).Problems.Should().BeEmpty();
+        ReleaseAssets.Flatten([x64, arm64, osx, linuxX64, linuxArm64], assets).Problems.Should().BeEmpty();
 
-        var result = ReleaseAssets.WriteWindowsToolchainChecksums([x64, arm64, osx], assets);
+        var result = ReleaseAssets.WriteWindowsToolchainChecksums([x64, arm64, osx, linuxX64, linuxArm64], assets);
 
         result.Problems.Should().ContainSingle().Which.Should().Contain("morphir-toolchain-win-arm64.json").And.Contain("win-x64");
     }
@@ -186,7 +199,7 @@ public class ReleaseAssetsTests
     [Test]
     public async Task TheReleaseShapeFlattensEachManagerOnceAndRefusesASecondBuildOfIt()
     {
-        // The release downloads morphirup-<rid> and windows-release-toolchain-<rid> for each Windows RID. Both come from
+        // The release downloads morphirup-<rid> and windows-release-toolchain-<rid> for each toolchain RID. Both come from
         // one job, so their manager and notices are the same bytes and are copied once. A manager built elsewhere fails
         // instead of replacing the bytes that the toolchain's SHA256SUMS names.
         await using var sandbox = TestSandbox.Create("release-assets-");
@@ -206,11 +219,13 @@ public class ReleaseAssetsTests
     }
 
     [Test]
-    public void TheToolchainPlatformsAreTheTwoWindowsRidsAndMacOsArm64()
+    public void TheToolchainPlatformsAreWindowsMacOsArm64AndLinux()
     {
-        ReleaseAssets.WindowsToolchainPlatforms.Should().Equal("win-x64", "win-arm64", "osx-arm64");
+        ReleaseAssets.WindowsToolchainPlatforms.Should().Equal("win-x64", "win-arm64", "osx-arm64", "linux-x64", "linux-arm64");
         ReleaseAssets.WindowsToolchainRequiredFiles("win-arm64").Should().Equal("morphir-toolchain-win-arm64.json", "morphirup-win-arm64.exe");
         ReleaseAssets.WindowsToolchainRequiredFiles("osx-arm64").Should().Equal("morphir-toolchain-osx-arm64.json", "morphirup-osx-arm64");
+        ReleaseAssets.WindowsToolchainRequiredFiles("linux-x64").Should().Equal("morphir-toolchain-linux-x64.json", "morphirup-linux-x64");
+        ReleaseAssets.WindowsToolchainRequiredFiles("linux-arm64").Should().Equal("morphir-toolchain-linux-arm64.json", "morphirup-linux-arm64");
     }
 
     [Test]
@@ -239,7 +254,7 @@ public class ReleaseAssetsTests
             [(archive, $"{rid} archive"), (MorphirupRelease.ExecutableName(rid), $"{rid} manager"), .. extra]);
         var bytes = new FileInfo(Path.Combine(folder, archive)).Length;
         var bundle = $$"""
-            {"$schema":"https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.5/bundle.schema.json","version":"1.2.3","sourceCommit":"{{new string('a', 40)}}","platform":"{{bundlePlatform}}","assets":[{"name":"{{archive}}","url":"https://github.com/finos/morphir/releases/download/v1.2.3/{{archive}}","bytes":{{bytes}},"sha256":"{{ReleaseArchive.Sha256(Path.Combine(folder, archive))}}","role":"host-archive"}]}
+            {"$schema":"https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.6/bundle.schema.json","version":"1.2.3","sourceCommit":"{{new string('a', 40)}}","platform":"{{bundlePlatform}}","assets":[{"name":"{{archive}}","url":"https://github.com/finos/morphir/releases/download/v1.2.3/{{archive}}","bytes":{{bytes}},"sha256":"{{ReleaseArchive.Sha256(Path.Combine(folder, archive))}}","role":"host-archive"}]}
             """;
         File.WriteAllText(Path.Combine(folder, $"morphir-toolchain-{rid}.json"), bundle);
         return folder;

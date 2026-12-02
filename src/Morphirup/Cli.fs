@@ -898,7 +898,7 @@ let private isReleaseSetup = function
     | "setup" :: rest -> not(rest |> List.exists(fun arg -> List.contains arg ["--recipe";"--candidate";"--local-archive";"--local-bundle";"--local-developer"]))
     | _ -> false
 
-/// Local executable composition uses the actual process platform of Windows and macOS, including x64 emulation.
+/// Local executable composition uses the actual process platform of Windows, macOS and Linux, including x64 emulation.
 let executionPlatform os architecture platform args =
     let pick x64 arm64 =
         match architecture with
@@ -908,6 +908,9 @@ let executionPlatform os architecture platform args =
     if isLocalInvocation args || isReleaseSetup args then
         if os = Runtime.InteropServices.OSPlatform.Windows then pick Platform.WinX64 Platform.WinArm64
         elif os = Runtime.InteropServices.OSPlatform.OSX then pick Platform.OsxX64 Platform.OsxArm64
+        elif os = Runtime.InteropServices.OSPlatform.Linux then
+            if platform |> Option.exists Platform.isMusl then pick Platform.LinuxMuslX64 Platform.LinuxMuslArm64
+            else pick Platform.LinuxX64 Platform.LinuxArm64
         else platform
     else
         platform
@@ -945,7 +948,7 @@ let private runCoreAsync
                 let platform =
                     match io.Platform with
                     | Some platform when Platform.isLocalToolchain platform -> platform
-                    | _ -> LocalCandidate.refuse "setup.platform_mismatch" "Release setup requires an actual Windows x64, Windows ARM64 or macOS ARM64 manager process."
+                    | _ -> LocalCandidate.refuse "setup.platform_mismatch" "Release setup requires an actual Windows x64, Windows ARM64, macOS ARM64, Linux x64 or Linux ARM64 manager process."
                 let home = parsed.TryGet "--home" |> Option.defaultWith ComposedInstallation.defaultHome |> LocalCandidate.homePath
                 let version = ComposedInstallation.releaseVersion io.CurrentDirectory VersionInfo.Version
                 let execute transport = ComposedInstallation.setupWithTransportAsync platform home version transport (not(parsed.Has "--yes")) ct
@@ -979,7 +982,7 @@ let private runCoreAsync
             let composedLocal = command="setup" && List.contains "--local-bundle" args
             let mutable localGeneration: Sha256 option = None
             // Every setup on this route is explicit local-developer setup. Select and show replace it with the origin
-            // of the preview.5 generation or selection they read, when there is one.
+            // of the preview.6 generation or selection they read, when there is one.
             let mutable refusalOrigin = "local-developer"
 
             let write (bytes: byte array) =
@@ -1034,7 +1037,7 @@ let private runCoreAsync
                 then
                     LocalCandidate.refuse
                         "local.platform_mismatch"
-                        "Local execution requires an actual Windows x64, Windows ARM64 or macOS ARM64 manager process."
+                        "Local execution requires an actual Windows x64, Windows ARM64, macOS ARM64, Linux x64 or Linux ARM64 manager process."
 
                 match command with
                 | "setup" ->
