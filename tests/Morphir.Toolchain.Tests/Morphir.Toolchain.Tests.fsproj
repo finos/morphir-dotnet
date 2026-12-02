@@ -42,6 +42,7 @@
     <Compile Include="LocalCandidateTests.fs" />
     <Compile Include="ReleaseSetupTests.fs" />
     <Compile Include="MacArm64SetupTests.fs" />
+    <Compile Include="LinuxToolchainMother.fs" />
     <Compile Include="LinuxSetupTests.fs" />
     <Compile Include="LocalProcessOwnershipTests.fs" />
     <Compile Include="DryRunTests.fs" />
