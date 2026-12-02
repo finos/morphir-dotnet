@@ -168,7 +168,9 @@ let private launchNames platform =
     | Platform.WinX64
     | Platform.WinArm64 -> "morphir.exe", [ "hostfxr.dll"; "hostpolicy.dll"; "coreclr.dll" ]
     | Platform.OsxArm64 -> "morphir", [ "libhostfxr.dylib"; "libhostpolicy.dylib"; "libcoreclr.dylib" ]
-    | _ -> refuse "local.platform_mismatch" "Only the win-x64, win-arm64 and osx-arm64 executable platforms are supported."
+    | Platform.LinuxX64
+    | Platform.LinuxArm64 -> "morphir", [ "libhostfxr.so"; "libhostpolicy.so"; "libcoreclr.so" ]
+    | _ -> refuse "local.platform_mismatch" "Only the win-x64, win-arm64, osx-arm64, linux-x64 and linux-arm64 executable platforms are supported."
 
 let private windowsExecutable (candidate: LocalHostCandidate) (image: byte array) =
     let expectedMachine = if candidate.Platform = Platform.WinX64 then Machine.Amd64 else Machine.Arm64
@@ -198,10 +200,31 @@ let private macExecutable (image: byte array) =
     then
         refuse "local.platform_mismatch" "The actual entry point is not an ARM64 Mach-O executable."
 
+// A 64-bit little-endian ELF executable or PIE (ET_EXEC or ET_DYN) for x86-64 (EM_X86_64) or ARM64 (EM_AARCH64).
+let private linuxExecutable (platform: Platform) (image: byte array) =
+    let expectedMachine, architecture =
+        if platform = Platform.LinuxX64 then 62us, "x86-64" else 183us, "ARM64"
+    if
+        image.Length < 64
+        || image[0] <> 0x7Fuy
+        || image[1] <> byte 'E'
+        || image[2] <> byte 'L'
+        || image[3] <> byte 'F'
+        || image[4] <> 2uy
+        || image[5] <> 1uy
+    then
+        refuse "local.platform_mismatch" $"The actual entry point is not a {architecture} ELF executable."
+    let fileType = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(16, 2))
+    let machine = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(18, 2))
+    if (fileType <> 2us && fileType <> 3us) || machine <> expectedMachine then
+        refuse "local.platform_mismatch" $"The actual entry point is not a {architecture} ELF executable."
+
 let private structure (candidate: LocalHostCandidate) (read: string -> byte array) =
     let entryName, nativeNames = launchNames candidate.Platform
     match candidate.Platform with
     | Platform.OsxArm64 -> macExecutable (read candidate.EntryPoint.Target.Text)
+    | Platform.LinuxX64
+    | Platform.LinuxArm64 -> linuxExecutable candidate.Platform (read candidate.EntryPoint.Target.Text)
     | _ -> windowsExecutable candidate (read candidate.EntryPoint.Target.Text)
 
     let prefix =
@@ -478,9 +501,9 @@ let private optionalChild (parent: SafeDirectory) name action =
         use child = parent.Child(name, false)
         action child
 
-// The candidate.json $schema of an earlier composed family, preview.2, preview.3 or preview.4. Only the $schema is read.
+// The candidate.json $schema of an earlier composed family, preview.2 through preview.5. Only the $schema is read.
 let private earlierCandidates =
-    [ "0.1.0-preview.2"; "0.1.0-preview.3"; "0.1.0-preview.4" ]
+    [ "0.1.0-preview.2"; "0.1.0-preview.3"; "0.1.0-preview.4"; "0.1.0-preview.5" ]
     |> List.map (fun family -> $"https://morphir.finos.org/schemas/local-toolchains/{family}/candidate.schema.json")
 
 let private earlierComposed (folder: SafeDirectory) (entries: string array) =

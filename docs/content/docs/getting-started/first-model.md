@@ -12,9 +12,9 @@ from it. Then you change one rule and see the change in the output. You don't ne
 | --- | --- |
 | Windows x64 and ARM64 | Yes |
 | macOS on Apple silicon | Yes |
-| Linux x64 and ARM64 | `morphirup` installs, but `setup` doesn't support Linux yet |
+| Linux x64 and ARM64 (glibc 2.35+) | Yes |
 
-Intel Macs are not supported. If something goes wrong, see [Troubleshooting]({{< relref "/docs/getting-started/troubleshooting" >}}).
+Intel Macs and musl Linux distributions (such as Alpine) are not supported. If something goes wrong, see [Troubleshooting]({{< relref "/docs/getting-started/troubleshooting" >}}).
 
 ## What morphirup is
 
@@ -31,7 +31,7 @@ In PowerShell:
 irm https://raw.githubusercontent.com/finos/morphir-dotnet/main/scripts/install-morphirup.ps1 | iex
 ```
 {{% /tab %}}
-{{% tab header="macOS" %}}
+{{% tab header="macOS and Linux" %}}
 In a terminal:
 
 ```sh
@@ -80,7 +80,7 @@ Invoke-WebRequest "$raw/morphir.toml" -OutFile morphir.toml
 Invoke-WebRequest "$raw/src/Pricing.fs" -OutFile src\Pricing.fs
 ```
 {{% /tab %}}
-{{% tab header="macOS" %}}
+{{% tab header="macOS and Linux" %}}
 ```sh
 mkdir -p morphirup-fsharp/src && cd morphirup-fsharp
 raw=https://raw.githubusercontent.com/finos/morphir-dotnet/main/examples/morphirup-fsharp
@@ -247,7 +247,7 @@ morphirup run -- generate --target fsharp --output generated
 Get-Content generated\Pricing.fs
 ```
 {{% /tab %}}
-{{% tab header="macOS" %}}
+{{% tab header="macOS and Linux" %}}
 ```sh
 morphirup run -- generate --target fsharp --output generated
 cat generated/Pricing.fs
@@ -278,7 +278,7 @@ Say the driver's seat is not for sale. Keep a copy of the current output, so you
 Copy-Item generated generated-before -Recurse
 ```
 {{% /tab %}}
-{{% tab header="macOS" %}}
+{{% tab header="macOS and Linux" %}}
 ```sh
 cp -R generated generated-before
 ```
@@ -301,7 +301,7 @@ morphirup run -- generate --target fsharp --output generated
 Compare-Object (Get-Content generated-before\Pricing.fs) (Get-Content generated\Pricing.fs)
 ```
 {{% /tab %}}
-{{% tab header="macOS" %}}
+{{% tab header="macOS and Linux" %}}
 ```sh
 morphirup run -- compile
 morphirup run -- generate --target fsharp --output generated
@@ -339,7 +339,7 @@ morphirup run -- generate --target fsharp --output generated
 Remove-Item Env:HTTPS_PROXY, Env:HTTP_PROXY
 ```
 {{% /tab %}}
-{{% tab header="macOS" %}}
+{{% tab header="macOS and Linux" %}}
 ```sh
 export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9
 morphirup setup --dry-run

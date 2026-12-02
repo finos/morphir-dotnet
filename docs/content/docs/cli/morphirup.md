@@ -17,9 +17,9 @@ It is one executable and needs no .NET. For a walkthrough with real output, see
 | --- | --- | --- |
 | Windows x64 and ARM64 | Yes | Yes |
 | macOS on Apple silicon | Yes | Yes |
-| Linux x64 and ARM64 | Yes | No: `setup` doesn't support Linux yet |
+| Linux x64 and ARM64 (glibc 2.35+) | Yes | Yes |
 
-Intel Macs are not supported.
+Intel Macs and musl Linux distributions (such as Alpine) are not supported.
 
 1. Install `morphirup`, as [Installation]({{< relref "/docs/getting-started/installation" >}}) shows.
 2. In your project folder, see what setup would install, then install it:
@@ -107,9 +107,9 @@ Each generation's receipt, `toolchains/generations/<generation-sha256>/receipt.j
 implementation, deployment, platform, version and entry point. A generation set up from a release records its
 repository, `https://github.com/finos/morphir`, and its tag in `generation.json`. `toolchains/default.json` records the selected
 generation, and `catalog/extensions.json` lists the installed providers. `select`, `show` and `run` read only the
-current local-toolchains family, `0.1.0-preview.5`; in a Home set up by an earlier family, such as the
-`0.1.0-preview.4` of `morphirup` 0.5.0-alpha.1, they refuse with `local.setup_required`, and `setup --yes` installs the
-current family beside the earlier generations.
+current local-toolchains family, `0.1.0-preview.6`; in a Home set up by an earlier family, such as the
+`0.1.0-preview.5` of `morphirup` 0.5.0-alpha.2 through 0.5.0-alpha.6 or `0.1.0-preview.4` of 0.5.0-alpha.1, they refuse
+with `local.setup_required`, and `setup --yes` installs the current family beside the earlier generations.
 
 ### On macOS {#set-up-on-macos-arm64-experimental}
 
@@ -137,6 +137,20 @@ manager under Rosetta refuses setup and run. The executables are not notarized.
 To build and install the macOS ARM64 inputs from a checkout, see
 [macOS ARM64 local candidate]({{< relref "/docs/contributing/local-morphirup-candidate#macos-arm64-local-candidate" >}}).
 
+### On GNU/Linux {#set-up-on-linux-experimental}
+
+On GNU/Linux x64 (`linux-x64`) and ARM64 (`linux-arm64`), the installed host and providers are the `linux-x64` or
+`linux-arm64` builds in `tar.gz` archives, with the entry points `morphir`, `morphir-fsharp-frontend` and
+`morphir-fsharp-backend`.
+
+- `morphirup` requires glibc 2.35 or later. Musl Linux distributions (`linux-musl-x64`, `linux-musl-arm64`, such as
+  Alpine) are refused before any download or Home mutation.
+- Setup checks the host entry point's 64-bit little-endian ELF header (`ET_EXEC` or `ET_DYN` PIE, `EM_X86_64` for
+  `linux-x64` and `EM_AARCH64` for `linux-arm64`) and the bundled native runtime shared libraries (`libhostfxr.so`,
+  `libhostpolicy.so`, `libcoreclr.so`).
+- File modes, physical `--home` parent resolution, environment isolation and Unix process ownership behave the same as
+  on macOS above.
+
 ## Download and verify
 
 The Morphir releases attach `morphirup` for five platforms, beside the `morphir` assets on the
@@ -161,7 +175,8 @@ macOS 12.
 
 The Windows ARM64 executable is built and checked on the GitHub-hosted Windows 11 ARM64 runner, natively, not
 cross-built on x64. Releases before the first one that lists it have no `win-arm64` files. The release workflow
-publishes the complete release-setup bundle for Windows x64 and Windows ARM64, with one `SHA256SUMS` over both.
+publishes the complete release-setup bundle for Windows x64, Windows ARM64, macOS ARM64, Linux x64 and Linux ARM64,
+with one `SHA256SUMS` over all five.
 
 Each archive holds the same executable under `<rid>/`, for example `linux-x64/morphirup`, with the repository's
 `LICENSE` and `NOTICE` and the executable's `THIRD-PARTY-NOTICES.txt` beside it. The release also carries that file as
@@ -217,7 +232,7 @@ can remove the attribute with `xattr -d com.apple.quarantine morphirup-osx-arm64
 about an unsigned file that a browser downloads. Neither behavior has been checked for these files on a Mac or a
 Windows desktop.
 
-The Windows and macOS ARM64 executables also set up and run a toolchain, as
+The Windows, macOS ARM64 and GNU/Linux executables also set up and run a toolchain, as
 [above](#acquire-the-morphir-cli-and-set-up-a-toolchain). No release verifies signed metadata yet.
 
 ## Implementation, deployment and toolset

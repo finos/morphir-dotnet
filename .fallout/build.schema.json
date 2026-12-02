@@ -315,7 +315,7 @@
         },
         "ToolchainPlatforms": {
           "type": "array",
-          "description": "The toolchain platforms that WindowsToolchainChecksums requires, for a run that produces only some; by default every one (win-x64, win-arm64, osx-arm64)",
+          "description": "The toolchain platforms that WindowsToolchainChecksums requires, for a run that produces only some; by default every one (win-x64, win-arm64, osx-arm64, linux-x64, linux-arm64)",
           "items": {
             "type": "string"
           }

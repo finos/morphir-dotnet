@@ -17,20 +17,21 @@ partial class Build
     readonly bool ToolchainLocalDeveloper;
 
     /// <summary>
-    /// One release setup closure for win-x64, win-arm64 or osx-arm64, using the existing offering, process, archive and
-    /// package producers. The name stays for the workflows that call it. Off Windows, the entry points have no
-    /// <c>.exe</c> and the archives are tar.gz, as <see cref="ReleaseArchive.FormatFor"/> gives. The archives keep the
-    /// published bytes unchanged, so the SDK's ad-hoc signature of a macOS apphost stays valid.
+    /// One release setup closure for win-x64, win-arm64, osx-arm64, linux-x64 or linux-arm64, using the existing
+    /// offering, process, archive and package producers. The name stays for the workflows that call it. Off Windows,
+    /// the entry points have no <c>.exe</c> and the archives are tar.gz, as <see cref="ReleaseArchive.FormatFor"/>
+    /// gives. The archives keep the published bytes unchanged, so the SDK's ad-hoc signature of a macOS apphost stays
+    /// valid.
     /// </summary>
     Target PackWindowsToolchain => _ => _
-        .Description("Pack the win-x64, win-arm64 or osx-arm64 runtime-bundled F# toolchain, package metadata and release checksums")
+        .Description("Pack the win-x64, win-arm64, osx-arm64, linux-x64 or linux-arm64 runtime-bundled F# toolchain, package metadata and release checksums")
         .DependsOn(PackRelease, PublishFSharpFrontendProcess, PublishFSharpBackendProcess, PackMorphirup)
         .Executes(() => PackWindowsToolchainAsync().GetAwaiter().GetResult());
 
     async Task PackWindowsToolchainAsync()
     {
         if (Rid is null || !ReleaseAssets.WindowsToolchainPlatforms.Contains(Rid) || DeploymentId != "self-contained")
-            throw new InvalidOperationException("PackWindowsToolchain requires --rid win-x64, win-arm64 or osx-arm64 --deployment self-contained.");
+            throw new InvalidOperationException("PackWindowsToolchain requires --rid win-x64, win-arm64, osx-arm64, linux-x64 or linux-arm64 --deployment self-contained.");
         var rid = Rid!;
         var windows = rid.StartsWith("win-", StringComparison.Ordinal);
         var format = ReleaseArchive.FormatFor(rid);
@@ -112,7 +113,7 @@ partial class Build
         File.WriteAllText(ReleaseAssetsDir / selectionName, selection.ToJsonString(), new UTF8Encoding(false));
         var candidate = new JsonObject
         {
-            ["$schema"] = "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.5/candidate.schema.json",
+            ["$schema"] = "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.6/candidate.schema.json",
             ["origin"] = ToolchainLocalDeveloper ? "local-developer" : "release-checksum",
             ["implementation"] = "dotnet",
             ["deployment"] = "self-contained",
@@ -139,7 +140,7 @@ partial class Build
             assets.AddRange([(provider.Role + "-release", provider.Release), (provider.Role + "-manifest", provider.Manifest), (provider.Role + "-archive", provider.Archive)]);
         var bundle = new JsonObject
         {
-            ["$schema"] = "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.5/bundle.schema.json",
+            ["$schema"] = "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.6/bundle.schema.json",
             ["version"] = releaseVersion,
             ["sourceCommit"] = origin.Commit,
             ["platform"] = rid,

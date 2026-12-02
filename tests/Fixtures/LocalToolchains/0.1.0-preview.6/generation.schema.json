@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.5/generation.schema.json",
+  "$id": "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.6/generation.schema.json",
   "title": "Local composed toolchain generation",
   "description": "The manifest of one installed generation. It has acquisition exactly when its bound candidate's origin is release-checksum.",
   "type": "object",
   "properties": {
     "$schema": {
-      "const": "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.5/generation.schema.json"
+      "const": "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.6/generation.schema.json"
     },
     "candidateSha256": {
       "type": "string",

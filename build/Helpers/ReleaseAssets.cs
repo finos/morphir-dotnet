@@ -12,15 +12,15 @@ namespace Morphir.Build.Helpers;
 /// two outputs share must hold the same bytes, so nothing is overwritten unseen, and a per-platform
 /// <see cref="WindowsToolchainChecksumFileName"/> is never copied. One checksum file is then written over the
 /// toolchain outputs of every platform in <see cref="WindowsToolchainPlatforms"/>. The names keep "Windows" from the
-/// first two platforms; osx-arm64 uses the same producer (PackWindowsToolchain) and the same outputs.
+/// first two platforms; osx-arm64, linux-x64 and linux-arm64 use the same producer (PackWindowsToolchain) and the same outputs.
 /// </summary>
 public static class ReleaseAssets
 {
     /// <summary>The checksum file of the Windows toolchain outputs, per platform and for the release.</summary>
     public const string WindowsToolchainChecksumFileName = "SHA256SUMS";
 
-    /// <summary>The platforms whose toolchain outputs a release needs: the two Windows RIDs and macOS ARM64.</summary>
-    public static ImmutableArray<string> WindowsToolchainPlatforms { get; } = ["win-x64", "win-arm64", "osx-arm64"];
+    /// <summary>The platforms whose toolchain outputs a release needs: Windows x64/ARM64, macOS ARM64, and GNU/Linux x64/ARM64.</summary>
+    public static ImmutableArray<string> WindowsToolchainPlatforms { get; } = ["win-x64", "win-arm64", "osx-arm64", "linux-x64", "linux-arm64"];
 
     /// <summary>
     /// The files that a platform's Windows toolchain output must hold for the release checksum file to be written: its
@@ -123,7 +123,7 @@ public static class ReleaseAssets
 
     /// <summary>
     /// What a bundle says that the outputs contradict. The release SHA256SUMS lists the bundle and every asset it
-    /// names with the bundle's digests (finos/morphir local-toolchains <c>0.1.0-preview.5</c>, rule
+    /// names with the bundle's digests (finos/morphir local-toolchains <c>0.1.0-preview.6</c>, rule
     /// <c>release-bindings</c>), so each named asset must be among the outputs with the bundle's bytes and SHA-256, and
     /// the bundle's <c>platform</c> must be its RID. Only those members are read; the bundle's own schema and the
     /// other rules are the reader's.

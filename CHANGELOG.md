@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0-alpha.7] - 2026-12-01
+
+### Added
+- `morphirup setup`, `show`, `select` and `run` now support GNU/Linux x64 (`linux-x64`) and ARM64 (`linux-arm64`) toolchains packaged as `tar.gz` archives (`morphir`, `morphir-fsharp-frontend`, `morphir-fsharp-backend`) with ELF64 little-endian header validation (`ET_EXEC` or `ET_DYN` PIE, `EM_X86_64` / `EM_AARCH64`) and native `.so` runtime closure checks (`libhostfxr.so`, `libhostpolicy.so`, `libcoreclr.so`). Musl Linux (`linux-musl-x64`, `linux-musl-arm64`) and Intel macOS (`osx-x64`) remain refused. `PackWindowsToolchain`, `ReleaseAssets.WindowsToolchainPlatforms`, `morphirup-build.yml` (under `toolchain: true`) and `deployment.yml` now pack, verify and checksum all five toolchain platforms (`win-x64`, `win-arm64`, `osx-arm64`, `linux-x64`, `linux-arm64`).
+
+### Changed
+- The composed local-toolchains family moves from `0.1.0-preview.5` to `0.1.0-preview.6` ([finos/morphir#1216](https://github.com/finos/morphir/pull/1216), pinned at `7b8e6a28`), adding `linux-x64` and `linux-arm64` with `tar-gzip` archives and the `morphir` entry point. The producer writes `preview.6` and `morphirup` reads `preview.6` only: `select`, `show` and `run` refuse Homes set up with `preview.2` through `preview.5` with `local.setup_required`, and `setup --yes` admits earlier generations unread and installs `preview.6` beside them. A refused `setup`, `select` or `show` writes a `preview.6` result. The historical `preview.1` local route is unchanged.
+
 ## [0.5.0-alpha.6] - 2026-11-30
 
 ### Added
@@ -538,7 +546,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Local publishing workflow for testing packages
 - KeepAChangelog integration for automatic versioning
 
-[Unreleased]: https://github.com/finos/morphir-dotnet/compare/v0.5.0-alpha.6...HEAD
+[Unreleased]: https://github.com/finos/morphir-dotnet/compare/v0.5.0-alpha.7...HEAD
+[0.5.0-alpha.7]: https://github.com/finos/morphir-dotnet/compare/v0.5.0-alpha.6...v0.5.0-alpha.7
 [0.5.0-alpha.6]: https://github.com/finos/morphir-dotnet/compare/v0.5.0-alpha.5...v0.5.0-alpha.6
 [0.5.0-alpha.5]: https://github.com/finos/morphir-dotnet/compare/v0.5.0-alpha.4...v0.5.0-alpha.5
 [0.5.0-alpha.4]: https://github.com/finos/morphir-dotnet/compare/v0.5.0-alpha.3...v0.5.0-alpha.4

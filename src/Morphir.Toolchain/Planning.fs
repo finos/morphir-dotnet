@@ -265,7 +265,7 @@ module LocalCandidatePlanning =
             validate ((=) Platform.WinX64) currentPlatform maximumArchiveBytes candidate
             |> Result.map (fun () -> LocalCandidatePlan(LocalConsent.LocalDeveloper, candidate))
 
-    // Preview.5 accepts the two Windows process platforms and macOS ARM64. Acquisition or
+    // Preview.6 accepts Windows x64/ARM64, macOS ARM64 and GNU/Linux x64/ARM64. Acquisition or
     // explicit developer consent is checked by its caller, never granted by this plan.
     let internal planRelease currentPlatform maximumArchiveBytes candidate =
         validate Platform.isLocalToolchain currentPlatform maximumArchiveBytes candidate
@@ -285,7 +285,7 @@ module LocalCandidateDocument =
         $"https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.1/{name}.schema.json"
 
     /// The one composed release family that morphirup writes and reads (LocalComposedDocument.releaseFamily).
-    let internal releaseFamily = "0.1.0-preview.5"
+    let internal releaseFamily = "0.1.0-preview.6"
 
     /// The archive format of a host archive: ZIP on Windows, tar with gzip elsewhere, as the release archives are.
     let archiveFormat platform =
@@ -354,7 +354,7 @@ module LocalCandidateDocument =
         do! constant "implementation" "dotnet" o
         do! constant "deployment" "self-contained" o
         do! if releaseFamily then Ok () else constant "platform" "win-x64" o
-        let! platform = required "platform" (if releaseFamily then tag ["win-x64",Platform.WinX64;"win-arm64",Platform.WinArm64;"osx-arm64",Platform.OsxArm64] else platform) o
+        let! platform = required "platform" (if releaseFamily then tag ["win-x64",Platform.WinX64;"win-arm64",Platform.WinArm64;"osx-arm64",Platform.OsxArm64;"linux-x64",Platform.LinuxX64;"linux-arm64",Platform.LinuxArm64] else platform) o
         let! version = required "version" version o
         let! source = required "sourceCommit" text o
 

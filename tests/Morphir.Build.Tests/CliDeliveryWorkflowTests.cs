@@ -176,15 +176,15 @@ public class CliDeliveryWorkflowTests
         var steps = Steps(Job(Read("morphirup-build.yml"), "build"));
         var toolchain = steps.Single(step => Name(step) == "Upload the complete toolchain proof inputs");
         toolchain["with"]["name"].ToString().Should().Be("windows-release-toolchain-${{ inputs.rid }}");
-        toolchain["if"].ToString().Should().Contain("win-x64").And.Contain("win-arm64").And.Contain("osx-arm64").And.Contain("inputs.toolchain");
+        toolchain["if"].ToString().Should().Contain("win-x64").And.Contain("win-arm64").And.Contain("osx-arm64").And.Contain("linux-x64").And.Contain("linux-arm64").And.Contain("inputs.toolchain");
         steps.Single(step => Name(step) == "Upload the morphirup release assets")["with"]["name"].ToString()
             .Should().Be("morphirup-${{ inputs.rid }}");
     }
 
     [Test]
-    public void OnlyTheReleaseRunsPackTheMacOsToolchain()
+    public void OnlyTheReleaseRunsPackTheNonWindowsToolchains()
     {
-        // The macOS toolchain and its acquired journey add build work, so the per-PR macOS job does not run them: the
+        // The macOS and Linux toolchains and their acquired journeys add build work, so per-PR non-Windows jobs do not run them: the
         // release and its dry run pass toolchain: true to the one producer, and the pull request workflow passes nothing.
         var input = ((YamlMappingNode)((YamlMappingNode)((YamlMappingNode)Read("morphirup-build.yml")["on"])["workflow_call"])["inputs"])["toolchain"];
         input["type"].ToString().Should().Be("boolean");
@@ -195,9 +195,9 @@ public class CliDeliveryWorkflowTests
 
         var steps = Steps(Job(Read("morphirup-build.yml"), "build"));
         var build = Run(steps.Single(step => Name(step) == "Build and check morphirup for ${{ inputs.rid }}"));
-        build.Should().Contain("osx-arm64").And.Contain("PackWindowsToolchain");
+        build.Should().Contain("osx-arm64").And.Contain("linux-x64").And.Contain("linux-arm64").And.Contain("PackWindowsToolchain");
         var journey = steps.Single(step => Name(step) == "Exercise the setup composition with actual produced archives");
-        journey["if"].ToString().Should().Contain("osx-arm64").And.Contain("inputs.toolchain");
+        journey["if"].ToString().Should().Contain("osx-arm64").And.Contain("linux-x64").And.Contain("linux-arm64").And.Contain("inputs.toolchain");
     }
 
     [Test]
@@ -305,7 +305,7 @@ public class CliDeliveryWorkflowTests
     }
 
     [Test]
-    [Arguments("deployment.yml", "create-github-release", "win-x64 win-arm64 osx-arm64", "")]
+    [Arguments("deployment.yml", "create-github-release", "win-x64 win-arm64 osx-arm64 linux-x64 linux-arm64", "")]
     [Arguments("morphirup.yml", "checksums", "win-x64 win-arm64", " --toolchain-platforms win-x64 win-arm64")]
     public void TheChecksumJobsAssembleTheToolchainsUnderOneChecksumFile(string workflow, string job, string rids, string platforms)
     {

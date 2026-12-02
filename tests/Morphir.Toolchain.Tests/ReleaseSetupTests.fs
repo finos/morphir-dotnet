@@ -225,7 +225,7 @@ let longHomeSetup = testLabel "PlatformSpecific" <| testList "WindowsReleaseSetu
         let platform =
             match Platform.current () with
             | Some platform when Platform.isLocalToolchain platform -> platform
-            | _ -> skiptest "The installed setup needs a win-x64, win-arm64 or osx-arm64 test process."
+            | _ -> skiptest "The installed setup needs a win-x64, win-arm64, osx-arm64, linux-x64 or linux-arm64 test process."
         use sandbox = TestSandbox.Create("long-home-")
         let raw = File.ReadAllBytes(Path.Combine(folder,ReleaseBundleDocument.fileName platform))
         let bundle = ReleaseBundleDocument.read raw |> function Ok value -> value | Error _ -> failtest "Invalid produced bundle."
@@ -418,7 +418,7 @@ let tests = testLabel "PlatformSpecific" <| testList "WindowsReleaseSetup" [
     testCaseTask "explicit local setup cannot relabel a release-checksum candidate" (fun () -> task {
         use sandbox = TestSandbox.Create()
         let candidate = Path.Combine(sandbox.Work,"candidate.json")
-        let raw = Encoding.UTF8.GetBytes("{\"$schema\":\"https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.5/candidate.schema.json\",\"origin\":\"release-checksum\"}")
+        let raw = Encoding.UTF8.GetBytes("{\"$schema\":\"https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.6/candidate.schema.json\",\"origin\":\"release-checksum\"}")
         File.WriteAllBytes(candidate,raw)
         let home = Path.Combine(sandbox.Work,"absent-home")
         try
@@ -447,8 +447,8 @@ let earlierHomeAt (home: string) (family: string) =
 /// The producer supplies actual full folders, archives and metadata. No test creates executable substitutes.
 [<Tests>]
 let earlierHomeSetup = testLabel "PlatformSpecific" <| testList "WindowsReleaseSetup" [
-    for family in [ "0.1.0-preview.2"; "0.1.0-preview.3"; "0.1.0-preview.4" ] do
-        testCaseTask $"release setup in a {family} Home installs preview.5 beside it and selects it" (fun () -> task {
+    for family in [ "0.1.0-preview.2"; "0.1.0-preview.3"; "0.1.0-preview.4"; "0.1.0-preview.5" ] do
+        testCaseTask $"release setup in a {family} Home installs preview.6 beside it and selects it" (fun () -> task {
             let folder = Environment.GetEnvironmentVariable "MORPHIR_WINDOWS_TOOLCHAIN_ASSETS" |> Option.ofObj |> Option.defaultWith(fun () -> skiptest "Actual PackWindowsToolchain assets were not supplied.")
             let platform =
                 match Platform.current () with
@@ -478,10 +478,10 @@ let earlierHomeSetup = testLabel "PlatformSpecific" <| testList "WindowsReleaseS
             let! _,installed = ComposedInstallation.setupWithTransportAsync platform home bundle.Version.Text transport false CancellationToken.None
             let generation = installed |> Option.defaultWith (fun () -> failtest "setup --yes published no generation")
             let pointer = Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(home, "toolchains", "default.json")))
-            Expect.equal (pointer.RootElement.GetProperty("$schema").GetString()) "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.5/selection.schema.json" "the pointer is preview.5"
+            Expect.equal (pointer.RootElement.GetProperty("$schema").GetString()) "https://morphir.finos.org/schemas/local-toolchains/0.1.0-preview.6/selection.schema.json" "the pointer is preview.6"
             Expect.equal (pointer.RootElement.GetProperty("generationSha256").GetString()) generation.Text "the pointer names the new generation"
             let! snapshot = ComposedInstallation.selected home CancellationToken.None
-            Expect.equal snapshot.Family "0.1.0-preview.5" "the Home selects preview.5"
+            Expect.equal snapshot.Family "0.1.0-preview.6" "the Home selects preview.6"
             let after = Directory.GetFiles generationFolder |> Array.sort |> Array.map (fun file -> Path.GetFileName file, File.ReadAllBytes file)
             Expect.equal after before "the earlier generation stays, unread and unchanged"
         })
@@ -494,7 +494,7 @@ let acquiredJourney = testLabel "PlatformSpecific" <| testList "WindowsReleaseSe
     let platform =
         match Platform.current () with
         | Some platform when Platform.isLocalToolchain platform -> platform
-        | _ -> skiptest "The actual composition requires a win-x64, win-arm64 or osx-arm64 test process."
+        | _ -> skiptest "The actual composition requires a win-x64, win-arm64, osx-arm64, linux-x64 or linux-arm64 test process."
     match Environment.GetEnvironmentVariable "MORPHIR_WINDOWS_TOOLCHAIN_RID" |> Option.ofObj with
     | Some rid -> Expect.equal rid (Platform.name platform) "the supplied producer RID must match the actual test process"
     | None -> ()
