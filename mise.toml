@@ -11,7 +11,7 @@ use_versions_host = false
 [tools]
 powershell = "7.7.0"
 "npm:@fission-ai/openspec" = "2.2.0"
-node = "24.22.3"
+node = "24.23.0"
 
 [tools."github:moonrockz/mission-control"]
 version = "0.1.3"
