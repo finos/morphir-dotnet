@@ -739,7 +739,7 @@
           "Morphir.MiddleEnd": "[1.0.0, )",
           "Morphir.Models": "[1.0.0, )",
           "Morphir.Toolchain.IO": "[1.0.0, )",
-          "Serilog": "[4.4.0, )",
+          "Serilog": "[4.4.1, )",
           "Serilog.Extensions.Hosting": "[5.0.1, )",
           "Serilog.Sinks.Console": "[6.1.1, )",
           "Spectre.Console": "[0.57.2, )",
@@ -1014,9 +1014,9 @@
       },
       "Serilog": {
         "type": "CentralTransitive",
-        "requested": "[4.4.0, )",
-        "resolved": "4.4.0",
-        "contentHash": "ZC6Le3rr4TVJJjS4KsQAesxeF1EhW9qcZmmG7eP5Y2G3+gTGkJEUXkq4+tZNPtyp05I0wWOxnIjwtxFweJsObw=="
+        "requested": "[4.4.1, )",
+        "resolved": "4.4.1",
+        "contentHash": "tHAtWZZYxlkbgil6fptT4ehPwtIFB1C7gNGqweY/G6xYyNZ1+stsHGi7QpMwFpPx2p2VJzUJ0hIKwRKYVt0S0w=="
       },
       "Serilog.Extensions.Hosting": {
         "type": "CentralTransitive",
