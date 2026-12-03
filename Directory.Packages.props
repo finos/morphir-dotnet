@@ -70,7 +70,7 @@
     <PackageVersion Include="JasperFx.CodeGeneration" Version="3.7.2" />
     <PackageVersion Include="Fallout.Common" Version="10.5.0" />
     <PackageVersion Include="Oakton" Version="6.3.0" />
-    <PackageVersion Include="Packaging.Targets" Version="0.1.232" PrivateAssets="All" />
+    <PackageVersion Include="Packaging.Targets" Version="0.1.246" PrivateAssets="All" />
     <PackageVersion Include="LightBDD.Framework" Version="$(LightBDDVersion)" />
     <!-- The MSBuild tasks target MorphirHostedTargetFramework (net10.0) and load into the MSBuild of the .NET 10 SDK.
          Microsoft.Build.* 18.1 and later ship only net11.0 and net472 assets, so keep the 18.0 line of the .NET 10 SDK. -->
@@ -127,7 +127,7 @@
     <PackageVersion Include="Microsoft.Testing.Extensions.HangDump" Version="2.5.3" />
     <PackageVersion Include="Reqnroll" Version="$(ReqnrollVersion)" />
     <PackageVersion Include="Reqnroll.TUnit" Version="$(ReqnrollVersion)" />
-    <PackageVersion Include="Serilog" Version="4.4.0" />
+    <PackageVersion Include="Serilog" Version="4.4.1" />
     <PackageVersion Include="Shouldly" Version="4.3.0" />
     <PackageVersion Include="Shouldly.Json" Version="0.7.0" />
     <PackageVersion Include="Serilog.Extensions.Hosting" Version="5.0.1" />
