@@ -47,9 +47,9 @@
     <PackageVersion Include="Microsoft.AspNetCore.WebUtilities" Version="9.0.23" />
   </ItemGroup>
   <ItemGroup>
-    <PackageVersion Include="Autofac" Version="9.3.4" />
+    <PackageVersion Include="Autofac" Version="9.3.5" />
     <PackageVersion Include="Gherkin" Version="35.1.0" />
-    <PackageVersion Include="Autofac.Extensions.DependencyInjection" Version="11.0.2" />
+    <PackageVersion Include="Autofac.Extensions.DependencyInjection" Version="11.0.3" />
     <PackageVersion Include="Bogus" Version="35.6.5" />
     <PackageVersion Include="BunsenBurner.Bogus" Version="$(BunsenBurnerVersion)" />
     <PackageVersion Include="BunsenBurner.Hedgehog" Version="$(BunsenBurnerVersion)" />
@@ -70,7 +70,7 @@
     <PackageVersion Include="JasperFx.CodeGeneration" Version="3.7.2" />
     <PackageVersion Include="Fallout.Common" Version="10.5.0" />
     <PackageVersion Include="Oakton" Version="6.3.0" />
-    <PackageVersion Include="Packaging.Targets" Version="0.1.232" PrivateAssets="All" />
+    <PackageVersion Include="Packaging.Targets" Version="0.1.249" PrivateAssets="All" />
     <PackageVersion Include="LightBDD.Framework" Version="$(LightBDDVersion)" />
     <!-- The MSBuild tasks target MorphirHostedTargetFramework (net10.0) and load into the MSBuild of the .NET 10 SDK.
          Microsoft.Build.* 18.1 and later ship only net11.0 and net472 assets, so keep the 18.0 line of the .NET 10 SDK. -->
@@ -91,7 +91,7 @@
     <PackageVersion Include="YamlDotNet" Version="16.3.0" />
     <PackageVersion Include="Markdig" Version="1.6.0" />
     <!-- Embedded managed JavaScript interpreter for MCK vNext protocol/runtime drivers (add-mck-vnext, design DRV-1). -->
-    <PackageVersion Include="Jint" Version="4.18.1" />
+    <PackageVersion Include="Jint" Version="4.18.2" />
     <!-- The WASM extension engine (add-wasm-extension-host, design ENG-1). -->
     <PackageVersion Include="Wasmtime" Version="50.0.1" />
     <PackageVersion Include="FSharp.Formatting" Version="4.1.0" />
@@ -127,12 +127,12 @@
     <PackageVersion Include="Microsoft.Testing.Extensions.HangDump" Version="2.5.3" />
     <PackageVersion Include="Reqnroll" Version="$(ReqnrollVersion)" />
     <PackageVersion Include="Reqnroll.TUnit" Version="$(ReqnrollVersion)" />
-    <PackageVersion Include="Serilog" Version="4.4.0" />
+    <PackageVersion Include="Serilog" Version="4.4.2" />
     <PackageVersion Include="Shouldly" Version="4.3.0" />
     <PackageVersion Include="Shouldly.Json" Version="0.7.0" />
     <PackageVersion Include="Serilog.Extensions.Hosting" Version="5.0.1" />
     <PackageVersion Include="Serilog.Formatting.Compact" Version="3.0.0" />
-    <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.1" />
+    <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.2" />
     <PackageVersion Include="MEL.Flex" Version="0.1.0" />
     <PackageVersion Include="Thoth.Json.Net" Version="11.0.0" />
     <PackageVersion Include="TUnit" Version="1.85.0" />
