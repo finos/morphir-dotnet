@@ -10,12 +10,12 @@
       },
       "Microsoft.Extensions.Configuration": {
         "type": "Direct",
-        "requested": "[11.0.0, )",
-        "resolved": "11.0.0",
-        "contentHash": "VQS/GkFU9oLQmXZv0AR/zluF0YAbEAoUQ5aYMqcRc2TWeKa6m2AjInAOnDhCcoWI5a6LQUCzTcl8B3DZZaPZLg==",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "/VjBdcu01co8cRUu3MUcuqMSSXQzE03eP1r4awWVvMnuF9e8JLcEz+80NowgNtYXH4tkXM8Iqsa4onUueQq/DA==",
         "dependencies": {
-          "Microsoft.Extensions.Configuration.Abstractions": "11.0.0",
-          "Microsoft.Extensions.Primitives": "11.0.0"
+          "Microsoft.Extensions.Configuration.Abstractions": "11.0.1",
+          "Microsoft.Extensions.Primitives": "11.0.1"
         }
       },
       "Microsoft.NET.ILLink.Tasks": {
@@ -26,10 +26,10 @@
       },
       "Microsoft.Extensions.Configuration.Abstractions": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "oyBSWnEsEi9SZTiwAfuKIdVIiEZ7TvNOtdFaGqyzF9WtomNV+uZHCqhQbnz/ipjtM50BYJ4s0MWbYafolq2mAg==",
+        "resolved": "11.0.1",
+        "contentHash": "CI0iTr43i1xSmieuS8CqlQ/8zDM8vqMaa2j7kIM7yAodxqVuC+t8J1B9WCqbJ7EGOMwSWg0lQVAP6xAANuVuVg==",
         "dependencies": {
-          "Microsoft.Extensions.Primitives": "11.0.0"
+          "Microsoft.Extensions.Primitives": "11.0.1"
         }
       },
       "System.IO.Hashing": {
@@ -68,9 +68,9 @@
       },
       "Microsoft.Extensions.Primitives": {
         "type": "CentralTransitive",
-        "requested": "[11.0.0, )",
-        "resolved": "11.0.0",
-        "contentHash": "HH2akbW2HeY/xeZJA5UceuQQX+1Pv/Kxrz/x4XPoH6wYDtgPIlBeOTZlQXlT+b50b1Ym/xfP+WJCX9FW4uLBXQ=="
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "zaBYNedf9nbR/cezCxCbkvAanHcvonSnqZLnp0NbcxrRF4QrweXNVcJdzYgDdy17GjB8hu3D4sMWb0IOw+lh4Q=="
       },
       "YamlDotNet": {
         "type": "CentralTransitive",
@@ -88,9 +88,9 @@
       },
       "Microsoft.Extensions.Configuration": {
         "type": "Direct",
-        "requested": "[11.0.0, )",
-        "resolved": "11.0.0",
-        "contentHash": "VQS/GkFU9oLQmXZv0AR/zluF0YAbEAoUQ5aYMqcRc2TWeKa6m2AjInAOnDhCcoWI5a6LQUCzTcl8B3DZZaPZLg=="
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "/VjBdcu01co8cRUu3MUcuqMSSXQzE03eP1r4awWVvMnuF9e8JLcEz+80NowgNtYXH4tkXM8Iqsa4onUueQq/DA=="
       },
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",

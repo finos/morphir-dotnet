@@ -33,7 +33,7 @@
     <PackageReference Include="NuGet.Packaging" Version="$(SpikeNuGetVersion)" />
     <PackageReference Include="NuGet.Configuration" Version="$(SpikeNuGetVersion)" />
     <!-- The security pin of Directory.Packages.props: NuGet.Packaging asks for 8.0.1, which has known CVEs. -->
-    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup Condition="'$(ProbeLevel)' == 'full' or '$(ProbeLevel)' == 'rooted' or '$(ProbeLevel)' == 'stj'">
     <PackageReference Include="NuGet.Protocol" Version="$(SpikeNuGetVersion)" />
