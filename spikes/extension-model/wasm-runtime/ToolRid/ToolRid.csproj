@@ -13,6 +13,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../WasmtimeProbe/Program.cs" Link="Program.cs" />
-    <PackageReference Include="Wasmtime" Version="50.0.1" />
+    <PackageReference Include="Wasmtime" Version="50.0.5" />
   </ItemGroup>
 </Project>
