@@ -29,6 +29,29 @@ Feature: Select an external generation backend
     Then generation exits with 2 and one JSON report
     And the generation report has the diagnostic "extension.unavailable" that names "no-such-backend"
 
+  Scenario: The other keys of the target table reach the extension, which refuses a key that it does not know
+    Given a valid IR v4 model
+    And a project whose configuration selects the built F# backend extension for "fsharp" with the setting "no_such_option = [1, 2]"
+    When I generate "fsharp" from the model for the project
+    Then generation exits with 2 and one JSON report
+    And the generation report names the external F# backend over MEP
+    And the generation report has the diagnostic "extension.not_admitted" that names "no_such_option"
+
+  Scenario: An option overrides the same key of the target table
+    Given a valid IR v4 model
+    And a project whose configuration selects the built F# backend extension for "fsharp" with the setting "format = 1"
+    When I generate "fsharp" from the model for the project with the option "format=false"
+    Then generation exits with 0 and one JSON report
+    And the generation report names the external F# backend over MEP
+
+  Scenario: A date in the target table is refused before the extension starts
+    Given a valid IR v4 model
+    And a project whose configuration selects the built F# backend extension for "fsharp" with the setting "since = 2027-01-02"
+    When I generate "fsharp" from the model for the project
+    Then generation exits with 2 and one JSON report
+    And the generation report has the diagnostic "invalid-backend-option" that names "codegen.fsharp.since"
+    And the output directory is not there
+
   Scenario: Without a selection the built-in backend runs, and the report keeps its members
     Given the model fixture "WireForms/daily-rate-4.json"
     When I generate "fsharp" from the model

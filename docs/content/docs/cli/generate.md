@@ -40,9 +40,11 @@ morphir generate [--input <file-or-directory>] --target <fsharp|csharp> --output
 Paths resolve against the invocation directory. With `--input`, no project
 configuration is required. `generate` reads the project configuration only for the
 `[codegen.<target>]` table: `extension` selects a backend extension when `--extension` is absent, and each other key
-is an option of the backend (see the C# options below). With `--project` or `--config`, a configuration
+is an option of the backend (see the C# options below and [Options of a backend extension](#options-of-a-backend-extension)).
+With `--project` or `--config`, a configuration
 error fails the command with exit code 2, as it does for `compile`. With neither, a discovered configuration
-that does not load is a warning on stderr, and the built-in backend runs. Repeated option keys use the last value. Values parse
+that does not load is a warning on stderr, and the built-in backend runs. With `--input` and an extension that the command
+line selects, it is always a warning, and the extension runs without the keys of the table. Repeated option keys use the last value. Values parse
 as JSON first, so `optimize=false` is Boolean while `optimize='"false"'` is a
 string and is refused by this backend.
 
@@ -195,9 +197,41 @@ with error diagnostics:
 | `extension.protocol_error` | The guest broke the protocol, for example a result that is not a generate result, more than 10,000 artifacts in one result, malformed describe claims, or a `-32800` answer that the host did not ask for. |
 | `extension.timeout` | The guest did not answer before the deadline. |
 | `invalid-extension` | The value of `--extension` or of the key is empty. |
+| `invalid-backend-option` | A key of `[codegen.<target>]` has a value that is not sent to an extension. See [Options of a backend extension](#options-of-a-backend-extension). |
 
 Selection by an installed extension id is not available: the value is a command, a path or a `.dll`, as for
 `compile`.
+
+### Options of a backend extension
+
+Each key of `[codegen.<target>]` except `extension` goes to the extension as an option. This is the same for a guest
+process, a WASM module and an installed extension, and it does not matter whether the configuration or the command line
+selects the extension:
+
+```toml
+[extensions.avro]
+path = "avro.wasm"
+
+[codegen.avro]
+representation = "idl"
+decimal_scale = 4
+
+[codegen.avro.type_mappings]
+"acme/trading:domain#side" = { type = "string" }
+```
+
+- The extension gets the name and the value of the configuration. The host does not change `_` to `-`, a list is a JSON
+  array, and a table is a JSON object.
+- `--option` with the same key wins: `--option representation=json` replaces the key. It replaces a list or a table as a
+  whole.
+- The extension decides which options are valid. An unknown key gives the same error as with `--option`.
+- A date, a time or a number that is not finite has no JSON form, and the host does not send a secret reference to an
+  extension. Each of them, also inside a list or a table, is the error `invalid-backend-option` with exit code 2, and the
+  message names the key and the file. Write a date as a string. If an `--option` replaces the key, there is no error. A
+  table whose only key is `env`, `file`, `command` or `keyring` is a secret reference, for example
+  `token = { env = "TOKEN" }`.
+
+The built-in backends read their own keys. See the C# options above.
 
 ### Instruction budget of a WASM backend
 

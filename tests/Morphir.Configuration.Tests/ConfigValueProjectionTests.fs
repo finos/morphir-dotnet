@@ -27,6 +27,15 @@ let private texts (value: ConfigValue) =
     let mutable result = null
     if ConfigValueProjections.TryTextList(value, &result) then Some(List.ofSeq result) else None
 
+let private jsonMembers (value: ConfigValue) (except: string list) =
+    let mutable members = null
+    let mutable refusals = null
+
+    if ConfigValueProjections.TryJsonMembers(value, except, &members, &refusals) then
+        Ok(members |> Seq.map (fun pair -> pair.Key, pair.Value.GetRawText()) |> List.ofSeq)
+    else
+        Error(refusals |> Seq.map string |> List.ofSeq)
+
 [<Tests>]
 let tests =
     testList
@@ -49,18 +58,20 @@ let tests =
 
               Expect.equal
                   (members |> Array.map _.Name |> Array.sort)
-                  [| "TryFind"; "TryFindConfiguredOrigin"; "TryFindOrigin"; "TryText"; "TryTextList"; "TryVersionText" |]
+                  [| "TryFind"; "TryFindConfiguredOrigin"; "TryFindOrigin"; "TryJsonMembers"; "TryText"; "TryTextList"; "TryVersionText" |]
                   "members"
 
               for item in members do
-                  let output = item.GetParameters() |> Array.find _.IsOut
+                  for output in item.GetParameters() |> Array.filter _.IsOut do
+                      // The refusals are the one out value that is set when the member returns false.
+                      let absentWhen = output.Name = "refusals"
 
-                  let attribute =
-                      output.GetCustomAttributes(typeof<System.Diagnostics.CodeAnalysis.MaybeNullWhenAttribute>, false)
-                      |> Array.tryHead
-                      |> Option.map (fun value -> (value :?> System.Diagnostics.CodeAnalysis.MaybeNullWhenAttribute).ReturnValue)
+                      let attribute =
+                          output.GetCustomAttributes(typeof<System.Diagnostics.CodeAnalysis.MaybeNullWhenAttribute>, false)
+                          |> Array.tryHead
+                          |> Option.map (fun value -> (value :?> System.Diagnostics.CodeAnalysis.MaybeNullWhenAttribute).ReturnValue)
 
-                  Expect.equal attribute (Some false) $"{item.Name}: [MaybeNullWhen(false)] on {output.Name}"
+                      Expect.equal attribute (Some absentWhen) $"{item.Name}: [MaybeNullWhen] on {output.Name}"
 
           testCase "TryFindConfiguredOrigin takes the key's own origin, or for a table the first configured key below it"
           <| fun _ ->
@@ -215,4 +226,63 @@ let tests =
               Expect.equal (quoted.Value.GetString()) "a \"b\"" "the text reads back"
 
               for value in every |> List.filter (function ConfigValue.Object _ -> false | _ -> true) do
-                  Expect.isEmpty (ConfigValueProjections.ScalarMembers value) $"{value}" ]
+                  Expect.isEmpty (ConfigValueProjections.ScalarMembers value) $"{value}"
+
+          testCase "TryJsonMembers gives every member of a table with its name, and a list and a table as JSON"
+          <| fun _ ->
+              let table =
+                  ConfigValue.Object(
+                      Map.ofList
+                          [ "extension", ConfigValue.String "guest"
+                            "decimal_scale", ConfigValue.Integer 4L
+                            "large", ConfigValue.BigInteger(System.Numerics.BigInteger.Parse "123456789012345678901234567890")
+                            "nothing", ConfigValue.Null
+                            "ratio", ConfigValue.Number 0.5
+                            "modules", ConfigValue.Array [ ConfigValue.String "a \"b\""; ConfigValue.Boolean true ]
+                            "type_mappings", ConfigValue.Object(Map.ofList [ "a:b#c", ConfigValue.Object Map.empty ]) ]
+                  )
+
+              match jsonMembers table [ "extension" ] with
+              | Error refusals -> failtest $"{refusals}"
+              | Ok members ->
+                  Expect.equal
+                      members
+                      [ "decimal_scale", "4"
+                        "large", "123456789012345678901234567890"
+                        "modules", "[\"a \\u0022b\\u0022\",true]"
+                        "nothing", "null"
+                        "ratio", "0.5"
+                        "type_mappings", "{\"a:b#c\":{}}" ]
+                      "the members, without the excluded key"
+
+          testCase "TryJsonMembers names each value that cannot be sent, and no value"
+          <| fun _ ->
+              let secret = ConfigValue.SecretReference(Map.ofList [ "env", ConfigValue.String "TOKEN" ])
+              let date = ConfigValue.Temporal("LocalDate", "2027-01-02")
+
+              let table =
+                  ConfigValue.Object(
+                      Map.ofList
+                          [ "dates", ConfigValue.Array [ date; date ]
+                            "left_out", date
+                            "nested", ConfigValue.Object(Map.ofList [ "token", secret ])
+                            "ratio", ConfigValue.Number nan
+                            "scale", ConfigValue.Integer 4L ]
+                  )
+
+              Expect.equal
+                  (jsonMembers table [ "left_out" ])
+                  (Error [ "dates: a date or time"; "nested.token: a secret reference"; "ratio: a number that is not finite" ])
+                  "the refusals"
+
+              Expect.equal (jsonMembers secret []) (Error [ ": a secret reference" ]) "the table itself is a secret reference"
+
+          testCase "TryJsonMembers gives no members for a value that is not a table"
+          <| fun _ ->
+              for value in
+                  every
+                  |> List.filter (function
+                      | ConfigValue.Object _
+                      | ConfigValue.SecretReference _ -> false
+                      | _ -> true) do
+                  Expect.equal (jsonMembers value []) (Ok []) $"{value}" ]

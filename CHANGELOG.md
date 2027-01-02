@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a WASM backend of `morphir generate` uses its instruction budget, the `extension.budget_exhausted` message names `--instructions` ([#724](https://github.com/finos/morphir-dotnet/issues/724)).
 
 ### Fixed
+- `morphir generate` sends the keys of `[codegen.<target>]` to a backend extension, with the same names and values, also a list or a table. Before, it ignored them with no warning. An `--option` with the same key wins. A date, a time, a number that is not finite or a secret reference is refused with `invalid-backend-option`, and the message names the key and the file. The built-in backends do not change. See [Options of a backend extension](docs/content/docs/cli/generate.md#options-of-a-backend-extension) ([#730](https://github.com/finos/morphir-dotnet/issues/730)).
+- `morphir generate --input` with `--extension` or `--extension-id` also reads these keys. If the project configuration does not load, a warning on stderr says so, and the extension runs without the keys, as before ([#730](https://github.com/finos/morphir-dotnet/issues/730)).
 - OpenDocument exports of `Morphir.Diagrams.Slides` that run at the same time no longer fail with `Duplicate attribute`: each document has its own XML prefix declarations ([#727](https://github.com/finos/morphir-dotnet/issues/727)).
 
 ### Security
