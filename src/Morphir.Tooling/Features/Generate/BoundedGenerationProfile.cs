@@ -44,21 +44,10 @@ internal static class RecordedGenerationAdmission
     internal static long RequestIdReservation(long selectedHostCacheBytes) =>
         selectedHostCacheBytes / 2L;
 
-    // The limits of a generate session before the model access offer. --instructions changes the budget only, so it
-    // applies together with any profile, and a message about the budget names it.
-    internal static SessionLimits InlineWasmLimits(InstructionBudget? budget)
-    {
-        var defaults = SessionLimits.Default;
-        return defaults with
-        {
-            InstructionBudget = budget?.Units ?? defaults.InstructionBudget,
-            InstructionBudgetSetting = InstructionBudget.OptionName,
-        };
-    }
-
     internal static SessionLimits WasmLimits(BoundedGenerationProfile profile, ModelAccessLimits offer, InstructionBudget? budget = null)
     {
-        var defaults = InlineWasmLimits(budget);
+        // --instructions changes the budget only, so it applies together with any profile.
+        var defaults = InstructionBudget.SessionLimitsOf(budget);
         return defaults with
         {
             MemoryCeilingBytes = Math.Min(defaults.MemoryCeilingBytes, offer.MaxGuestStateBytes),

@@ -93,6 +93,8 @@ public sealed class SessionStore : IDisposable
     /// instantiated in it, and the guest instantiated and linked to that kernel. No guest export runs. A guest
     /// whose initial memory is above the ceiling is not instantiated: the session fails with
     /// <see cref="GuestFailureKind.MemoryLimit"/> before any request (the contract's <c>initial-above-ceiling</c> rule).
+    /// The start of a module also uses the instruction budget: when it runs out, the session fails with
+    /// <see cref="GuestFailureKind.BudgetExhausted"/>.
     /// </summary>
     /// <param name="module">The admitted module.</param>
     /// <param name="limits">The session's bounds.</param>
@@ -111,6 +113,7 @@ public sealed class SessionStore : IDisposable
         var store = new Store(engine);
         Linker? linker = null;
         SessionStore? session = null;
+        var clock = Stopwatch.StartNew();
         try
         {
             store.SetLimits(memorySize: limits.MemoryCeilingBytes, tableElements: null, instances: null, tables: null, memories: null);
@@ -125,7 +128,25 @@ public sealed class SessionStore : IDisposable
             session.LinkGuest();
             return new SessionOpening.Opened(session);
         }
+        catch (TrapException trap) when (trap.Type is TrapCode.OutOfFuel)
+        {
+            var memory = session?.Memory ?? new MemoryUse(0, 0, limits.MemoryCeilingBytes);
+            Discard();
+            return new SessionOpening.Failed(new GuestFailure(
+                GuestFailureKind.BudgetExhausted,
+                GuestFailureKind.BudgetExhausted,
+                BudgetUsed(limits),
+                memory,
+                limits.InstructionBudget,
+                clock.Elapsed));
+        }
         catch
+        {
+            Discard();
+            throw;
+        }
+
+        void Discard()
         {
             if (session is not null)
             {
@@ -136,8 +157,6 @@ public sealed class SessionStore : IDisposable
                 linker?.Dispose();
                 store.Dispose();
             }
-
-            throw;
         }
     }
 

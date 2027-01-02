@@ -9,11 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `morphir generate --instructions <n>` sets the instruction budget of each call of a WASM backend, from 1 to 9007199254740991, as `morphir extension worker` does. The default stays at 5,000,000,000. An invalid value, or a backend that is not a WASM module, is the usage error `generate.invalid_instructions`. See [Instruction budget of a WASM backend](docs/content/docs/cli/generate.md#instruction-budget-of-a-wasm-backend) ([#724](https://github.com/finos/morphir-dotnet/issues/724)).
+- `morphir compile --instructions <n>` sets the instruction budget of each call of a WASM frontend, with the range of `morphir generate`, and the `extension.budget_exhausted` message names the option. An invalid value, or a frontend that is not a WASM module, is the usage error `compile.invalid_arguments`. With `--target`, the budget applies to the frontend only, because the backend is built in. See [Instruction budget of a WASM frontend](docs/content/docs/cli/compile.md#instruction-budget-of-a-wasm-frontend) ([#729](https://github.com/finos/morphir-dotnet/issues/729)).
 
 ### Changed
 - When a WASM backend of `morphir generate` uses its instruction budget, the `extension.budget_exhausted` message names `--instructions` ([#724](https://github.com/finos/morphir-dotnet/issues/724)).
 
 ### Fixed
+- A WASM module that uses its instruction budget while it starts now fails with `extension.budget_exhausted`, and the message names `--instructions`. Before, it failed with `extension.unavailable` and the text of the engine trap ([#729](https://github.com/finos/morphir-dotnet/issues/729)).
 - OpenDocument exports of `Morphir.Diagrams.Slides` that run at the same time no longer fail with `Duplicate attribute`: each document has its own XML prefix declarations ([#727](https://github.com/finos/morphir-dotnet/issues/727)).
 
 ### Security

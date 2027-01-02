@@ -134,6 +134,9 @@ public sealed class ProjectCompileSettingsResolver(ICompileConfigurationLoader l
     /// <summary>The default IR format version.</summary>
     public const string DefaultIrVersion = "4";
 
+    internal const string InstructionsNeedWasm =
+        "--instructions sets the budget of a WASM frontend, and the selected frontend is not a WASM module. Omit it.";
+
     /// <summary>A resolver over the native file system.</summary>
     public ProjectCompileSettingsResolver() : this(new FileSystemCompileConfigurationLoader()) { }
 
@@ -241,6 +244,9 @@ public sealed class ProjectCompileSettingsResolver(ICompileConfigurationLoader l
         if (overrides.ExtensionId is null && extension is not null && !Features.Extensions.ConfiguredWasmModule.TryRead(config, extension.Value,
                 loaded.ProjectRoot ?? working, out wasmModule, out var moduleError))
             Error(CompileCodes.InvalidSetting, moduleError!);
+        // An installed extension shows its runtime only when the connector captures it, so the connector checks that one.
+        else if (overrides.InstructionBudget is not null && overrides.ExtensionId is null && wasmModule is null)
+            Error(CompileCodes.InvalidArguments, InstructionsNeedWasm);
         if (extension is not null && string.IsNullOrWhiteSpace(extension.Value))
             Error(CompileCodes.InvalidSetting, $"The frontend extension from {Describe(extension.Origin)} is empty.");
 
@@ -312,6 +318,7 @@ public sealed class ProjectCompileSettingsResolver(ICompileConfigurationLoader l
             Extension = extension,
             InstalledExtensionId = installedId,
             WasmModule = wasmModule,
+            InstructionBudget = overrides.InstructionBudget,
             Sources = sources,
             UnreadProjectFileKeys = unread,
             IgnoredBackendExtension = ignoredBackend,

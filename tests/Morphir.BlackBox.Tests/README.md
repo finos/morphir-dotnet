@@ -437,6 +437,10 @@ two steps have the same pattern.
 | Compilation | `Given the C# source file {string} with a loop that changes nothing, of the package {string}` |
 | Compilation | `Given the C# source file {string} with a loop that sums a list, of the package {string}` |
 | Compilation | `Given the C# source file {string} with a loop that writes a field, of the package {string}` |
+| Compilation | `Given a project whose WASM frontend for {string} runs 5 million instructions` |
+| Compilation | `When I compile the source file with the WASM frontend for {string}` |
+| Compilation | `When I compile the {string} source file with an instruction budget of {string}` |
+| Compilation | `Then the compilation report has the diagnostic {string} that names {string}` |
 | Compilation | `Then the published IR names the SDK function {string}` |
 | Compilation | `Then the published IR has a LetRecursion` |
 | Compilation | `Then the published IR does not name the SDK function {string}` |

@@ -92,6 +92,24 @@ public sealed class InstalledWasmCommandTests
     }
 
     [Test]
+    public async Task TheInstructionBudgetOfCompileAppliesToAnInstalledWasmFrontend()
+    {
+        var (workspace, home) = await InstalledAsync();
+        using var _ = workspace;
+        // The start of the guest needs more on one platform than on another, so the budget is lower than each need.
+        InstructionBudget.TryParse("1000", out var budget).Should().BeTrue();
+        var frontend = await new MepFrontendExtensionConnector(WorkerHarness.Loader).ConnectAsync(
+            new(new Setting<string>(Id, new SettingOrigin.CommandLine("--extension-id")), null, workspace.Root)
+            {
+                InstalledId = Morphir.Extensions.ExtensionId.Create(Id),
+                Environment = new Dictionary<string, string> { ["MORPHIR_HOME"] = home },
+                InstructionBudget = budget,
+            }, default);
+        frontend.Diagnostics.Should().ContainSingle().Which.Message.Should()
+            .Contain("extension.budget_exhausted").And.Contain("set a higher budget with --instructions");
+    }
+
+    [Test]
     public async Task GenerateRunsAnInstalledWasmBackend()
     {
         var (workspace, home) = await InstalledAsync();

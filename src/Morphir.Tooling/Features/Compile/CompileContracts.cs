@@ -148,6 +148,8 @@ public sealed record CompileOverrides
     public string? Extension { get; init; }
     /// <summary>Explicit installed full identity; never interpreted as a path or command.</summary>
     public string? ExtensionId { get; init; }
+    /// <summary><c>--instructions</c>, parsed by the command because it needs no configuration, or null for the default.</summary>
+    public Features.Extensions.InstructionBudget? InstructionBudget { get; init; }
     /// <summary><c>--types-only</c>, which this build does not implement.</summary>
     public bool TypesOnly { get; init; }
     /// <summary><c>-o/--output</c>: the directory that receives an installed copy of the IR.</summary>
@@ -225,6 +227,8 @@ public sealed record CompileSettings
     public Setting<Morphir.Extensions.ExtensionId>? InstalledExtensionId { get; init; }
     /// <summary>The selected WASM module, parsed from the same effective configuration as these settings.</summary>
     public Features.Extensions.WasmModuleSource? WasmModule { get; init; }
+    /// <summary>The instruction budget of each call of the WASM frontend (<c>--instructions</c>), or null for the default.</summary>
+    public Features.Extensions.InstructionBudget? InstructionBudget { get; init; }
     /// <summary>Where the sources come from.</summary>
     public required SourceRequest Sources { get; init; }
     /// <summary>

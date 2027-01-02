@@ -243,6 +243,26 @@ public class BoundsTests
     }
 
     [Test]
+    public async Task A_module_that_uses_the_budget_in_its_start_fails_to_open_with_the_budget_failure()
+    {
+        var module = CraftedGuest.AdmitWat("""
+            (module
+              (memory 1)
+              (func $spin (loop $again (br $again)))
+              (start $spin)
+              (func (export "handle") (result i32) (i32.const 0)))
+            """);
+
+        var opening = SessionStore.Open(module, SessionLimits.Default with { InstructionBudget = 1_000_000, InstructionBudgetSetting = "--instructions" });
+
+        var failure = opening.Match<GuestFailure?>(_ => null, failed => failed);
+        await Assert.That(failure).IsNotNull();
+        await Assert.That(failure!.Code).IsEqualTo("extension.budget_exhausted");
+        await Assert.That(failure.FuelUsed).IsEqualTo(1_000_000UL);
+        await Assert.That(failure.Message).Contains("(set a higher budget with --instructions)");
+    }
+
+    [Test]
     public async Task A_spinning_guest_with_a_large_budget_ends_at_its_deadline_within_the_margin()
     {
         var deadline = TimeSpan.FromMilliseconds(500);

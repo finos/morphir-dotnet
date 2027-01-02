@@ -4,6 +4,7 @@ using FluentAssertions;
 using Morphir.Compilation;
 using FormatVersion = Morphir.IR.Versioning.FormatVersion;
 using Morphir.Tooling.Features.Compile;
+using Morphir.Tooling.Features.Extensions;
 using Morphir.Tooling.Features.TaskRecords;
 
 namespace Morphir.Tooling.Tests.Features.Compile;
@@ -49,6 +50,37 @@ public sealed class CompileSettingsResolverTests
         settings.FrontendOptionsOf(LanguageId.Create("fsharp")).Select(pair => $"{pair.Key}={pair.Value.GetRawText()}")
             .Should().Equal("some-flag=true");
         settings.FrontendOptionsOf(LanguageId.Create("elm")).Should().BeEmpty();
+    }
+
+    private static InstructionBudget Budget
+    {
+        get
+        {
+            InstructionBudget.TryParse("8000000000", out var budget).Should().BeTrue();
+            return budget!;
+        }
+    }
+
+    [Test]
+    public void TheInstructionBudgetGoesToTheConfiguredWasmFrontend()
+    {
+        using var workspace = new CompileWorkspace();
+        workspace.Write("morphir.toml", "[project]\nname = \"acme/demo\"\n\n[extensions.python]\npath = \"python.wasm\"\n");
+        var overrides = new CompileOverrides { Language = "python", Inputs = ["add.py"] };
+        Passed(Resolver.Resolve(overrides with { InstructionBudget = Budget }, workspace.Context())).InstructionBudget.Should().Be(Budget);
+        Passed(Resolver.Resolve(overrides, workspace.Context())).InstructionBudget.Should().BeNull();
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("python-guest")]
+    public void AnInstructionBudgetForABuiltInOrAProcessFrontendIsRefused(string? extension)
+    {
+        using var workspace = new CompileWorkspace();
+        workspace.Write("morphir.toml", "[project]\nname = \"acme/demo\"\n");
+        var result = Resolver.Resolve(
+            new CompileOverrides { Language = "python", Inputs = ["add.py"], Extension = extension, InstructionBudget = Budget }, workspace.Context());
+        Codes(result).Should().Equal("compile.invalid_arguments");
     }
 
     [Test]

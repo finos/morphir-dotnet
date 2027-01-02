@@ -18,6 +18,8 @@ public sealed record FrontendExtensionRequest(Setting<string> Extension, Languag
     public string? Home { get; init; }
     /// <summary>The module parsed by the settings resolver, or null for a process guest.</summary>
     public Features.Extensions.WasmModuleSource? WasmModule { get; init; }
+    /// <summary>The instruction budget of each call of a WASM frontend, or null for the default.</summary>
+    public Features.Extensions.InstructionBudget? InstructionBudget { get; init; }
 }
 
 /// <summary>

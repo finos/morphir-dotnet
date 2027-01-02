@@ -12,7 +12,7 @@ namespace Morphir.Tooling.Features.Extensions;
 /// </summary>
 public sealed record InstructionBudget
 {
-    /// <summary>The option that sets the budget, for <c>generate</c> and for <c>extension worker</c>.</summary>
+    /// <summary>The option that sets the budget, for <c>compile</c>, <c>generate</c> and <c>extension worker</c>.</summary>
     public const string OptionName = "--instructions";
 
     private InstructionBudget(ulong units) => Units = units;
@@ -39,6 +39,20 @@ public sealed record InstructionBudget
                 ? new InstructionBudget(units)
                 : null;
         return budget is not null;
+    }
+
+    /// <summary>
+    /// The default limits of a session with <paramref name="budget"/>, or with the default budget when it is null. A
+    /// message about a budget that a call used names the option.
+    /// </summary>
+    internal static SessionLimits SessionLimitsOf(InstructionBudget? budget)
+    {
+        var defaults = SessionLimits.Default;
+        return defaults with
+        {
+            InstructionBudget = budget?.Units ?? defaults.InstructionBudget,
+            InstructionBudgetSetting = OptionName,
+        };
     }
 
     /// <inheritdoc />

@@ -129,7 +129,7 @@ public sealed class MepBackendExtensionConnector : IBackendExtensionConnector
         string[] arguments;
         if (request.WasmModule is { } module)
         {
-            if (!TryOpenChannel(module, RecordedGenerationAdmission.InlineWasmLimits(request.InstructionBudget), out channel, out var code, out var message))
+            if (!TryOpenChannel(module, InstructionBudget.SessionLimitsOf(request.InstructionBudget), out channel, out var code, out var message))
                 return new Outcome<IExternalGenerationBackend>.Failure(GenerationFailure.One(GenerationFailureKind.Operational, code, message));
             executable = module.Path;
             arguments = [];

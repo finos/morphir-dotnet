@@ -1,6 +1,7 @@
 // Copyright 2026 FINOS
 // SPDX-License-Identifier: Apache-2.0
 using System.Text.Json;
+using Morphir.TestSupport.Fixtures;
 
 namespace Morphir.BlackBox.Tests.Steps;
 
@@ -174,6 +175,32 @@ public sealed class CompilationSteps(ICompilationDriver compilation, IGeneration
             "namespace Acme.Demo;\n\npublic static class Totals\n{\n    private static int counter;\n\n    public static int Sum(IReadOnlyList<int> amounts)\n    {\n        var total = 0;\n        foreach (var amount in amounts) { total += amount; counter++; }\n        return total;\n    }\n}\n");
         _source = (file, package);
     }
+
+    [Given("a project whose WASM frontend for {string} runs 5 million instructions")]
+    public void AProjectWhoseWasmFrontendRunsInstructions(string language)
+    {
+        workspace.WriteBytes(Project.File("busy.wasm"), FixtureCatalog.ReadBytes(FixtureCatalog.InstructionBudget.BusyFrontend));
+        workspace.WriteText(Project.File("morphir.toml"),
+            $"[project]\nname = \"acme/demo\"\n\n[extensions.{language}]\npath = \"busy.wasm\"\nabi = \"extism-kernel-v1\"\n");
+        var file = Project.File("src", "work.busy");
+        workspace.WriteText(file, "work\n");
+        _source = (file, "acme/demo");
+    }
+
+    [When("I compile the source file with the WASM frontend for {string}")]
+    public Task CompileTheSourceFileWithTheWasmFrontend(string language) => CompileTheSourceFile(language, null);
+
+    [When("I compile the {string} source file with an instruction budget of {string}")]
+    public Task CompileTheSourceFile(string language, string? instructions)
+    {
+        var (file, package) = _source ?? throw new InvalidOperationException("The scenario has no source file before this step.");
+        return Compile(new CompilationOptions { Inputs = [file], Language = language, PackageName = package, Instructions = instructions });
+    }
+
+    [Then("the compilation report has the diagnostic {string} that names {string}")]
+    public void ReportDiagnosticThatNames(string code, string text) =>
+        Check(Report.Diagnostics.Any(diagnostic => diagnostic.Code == code && diagnostic.Message?.Contains(text, StringComparison.Ordinal) == true),
+            $"The compilation report has no diagnostic {code} that names {text}.");
 
     [Then("the published IR names the SDK function {string}")]
     public void ThePublishedIrNames(string name)

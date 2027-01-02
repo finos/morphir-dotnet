@@ -94,10 +94,12 @@ internal static class InstalledExtensionConnector
         {
             var environment = EnvironmentOf(request.Environment);
             captured = await CaptureAsync(request.InstalledId!, environment, request.Home, ct);
+            if (request.InstructionBudget is not null && !captured.IsWasm)
+                throw new Refused(CompileCodes.InvalidArguments.Value, ProjectCompileSettingsResolver.InstructionsNeedWasm);
             Checked<IFrontend> connected;
             if (captured.IsWasm)
             {
-                var channel = OpenModule(captured, wasmLoader);
+                var channel = OpenModule(captured, wasmLoader, InstructionBudget.SessionLimitsOf(request.InstructionBudget));
                 var channelOptions = MepFrontendOptions.Create(captured.Module!.ModulePath, [], request.WorkingDirectory, Console.Error,
                     MepExtensionCommand.HostName, MepExtensionCommand.HostVersion);
                 connected = await MepFrontend.ConnectChannelCheckedAsync(channelOptions, channel, ct);
@@ -154,7 +156,7 @@ internal static class InstalledExtensionConnector
                 HostVersion = MepExtensionCommand.HostVersion
             };
             var connected = wasm
-                ? await MepGenerationBackend.ConnectChannelAsync(options, OpenModule(captured, wasmLoader, RecordedGenerationAdmission.InlineWasmLimits(request.InstructionBudget), openChannel), ct)
+                ? await MepGenerationBackend.ConnectChannelAsync(options, OpenModule(captured, wasmLoader, InstructionBudget.SessionLimitsOf(request.InstructionBudget), openChannel), ct)
                 : await MepGenerationBackend.ConnectAsync(options, ct);
             if (connected is Outcome<MepGenerationBackend>.Failure failure)
             {
