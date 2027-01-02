@@ -67,6 +67,37 @@ public class GenerationSettingsTests
     }
 
     [Test]
+    [Arguments("1", 1UL)]
+    [Arguments("8000000000", 8_000_000_000UL)]
+    [Arguments("9007199254740991", 9_007_199_254_740_991UL)]
+    public async Task TheInstructionBudgetIsReadFromDecimalDigits(string text, ulong units) =>
+        (await Resolve(Valid with { Instructions = text })).InstructionBudget!.Units.Should().Be(units);
+
+    [Test]
+    public async Task WithoutTheOptionThereIsNoInstructionBudget() =>
+        (await Resolve(Valid)).InstructionBudget.Should().BeNull();
+
+    [Test]
+    [Arguments("")]
+    [Arguments("0")]
+    [Arguments("-1")]
+    [Arguments("+1")]
+    [Arguments(" 1")]
+    [Arguments("1,000")]
+    [Arguments("1e9")]
+    [Arguments("9007199254740992")]
+    [Arguments("99999999999999999999999")]
+    public async Task AnInstructionBudgetOutsideTheContractRangeIsAnInvocationFailure(string text)
+    {
+        var result = await new CliGenerationSettingsResolver().ResolveAsync(Valid with { Instructions = text }, Context, CancellationToken.None);
+        var failure = result.Should().BeOfType<Outcome<GenerationSettings>.Failure>().Subject.Error;
+        failure.Kind.Should().Be(GenerationFailureKind.Invocation);
+        var diagnostic = failure.Diagnostics.Should().ContainSingle().Subject;
+        diagnostic.Code.Should().Be("generate.invalid_instructions");
+        diagnostic.Message.Should().Be("--instructions must be an integer from 1 to 9007199254740991.");
+    }
+
+    [Test]
     public async Task CancellationIsTyped()
     {
         var result = await new CliGenerationSettingsResolver().ResolveAsync(Valid, Context, new CancellationToken(true));

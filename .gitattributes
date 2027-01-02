@@ -94,6 +94,7 @@ src/Morphir.Extensions.Wasm/Kernel/NOTICE text eol=lf
 tests/Fixtures/MorphirTrees/** -text
 tests/Fixtures/MorphirBoundedOrders/** -text
 tests/Fixtures/BoundedWasmLimits/** -text
+tests/Fixtures/InstructionBudget/** -text
 # Bounded-generation receipts, schema and controls use the exact finos/morphir Git blobs.
 tests/Fixtures/MorphirBoundedGenerationReceipts/** -text
 # The IR fixtures that FixtureCatalog serves are checked by SHA-256, so their bytes are the same on every checkout.

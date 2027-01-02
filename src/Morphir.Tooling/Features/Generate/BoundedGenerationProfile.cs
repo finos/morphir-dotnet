@@ -3,6 +3,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Morphir.Extensions.Wasm;
 using Morphir.Mep;
+using Morphir.Tooling.Features.Extensions;
 
 namespace Morphir.Tooling.Features.Generate;
 
@@ -43,9 +44,21 @@ internal static class RecordedGenerationAdmission
     internal static long RequestIdReservation(long selectedHostCacheBytes) =>
         selectedHostCacheBytes / 2L;
 
-    internal static SessionLimits WasmLimits(BoundedGenerationProfile profile, ModelAccessLimits offer)
+    // The limits of a generate session before the model access offer. --instructions changes the budget only, so it
+    // applies together with any profile, and a message about the budget names it.
+    internal static SessionLimits InlineWasmLimits(InstructionBudget? budget)
     {
         var defaults = SessionLimits.Default;
+        return defaults with
+        {
+            InstructionBudget = budget?.Units ?? defaults.InstructionBudget,
+            InstructionBudgetSetting = InstructionBudget.OptionName,
+        };
+    }
+
+    internal static SessionLimits WasmLimits(BoundedGenerationProfile profile, ModelAccessLimits offer, InstructionBudget? budget = null)
+    {
+        var defaults = InlineWasmLimits(budget);
         return defaults with
         {
             MemoryCeilingBytes = Math.Min(defaults.MemoryCeilingBytes, offer.MaxGuestStateBytes),

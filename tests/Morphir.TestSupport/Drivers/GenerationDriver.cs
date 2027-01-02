@@ -22,6 +22,9 @@ public sealed record GenerationOptions
     /// <summary>The backend extension (<c>--extension</c>): an extension id, or the path of a built extension.</summary>
     public string? Extension { get; init; }
 
+    /// <summary>The instruction budget of each call of a WASM backend (<c>--instructions</c>), as the user writes it.</summary>
+    public string? Instructions { get; init; }
+
     /// <summary>More arguments, after the others. For a scenario whose subject is an option that the command refuses.</summary>
     public IReadOnlyList<string> Arguments { get; init; } = [];
 
@@ -99,6 +102,7 @@ public sealed class GenerationDriver(ICliDriver cli) : IGenerationDriver
 
         Add(arguments, "--project", options.Project?.Path);
         Add(arguments, "--extension", options.Extension);
+        Add(arguments, "--instructions", options.Instructions);
         arguments.AddRange(options.Arguments);
         if (options.Json is { } trailing) arguments.AddRange(trailing.Trailing);
         return cli.RunAsync(arguments, options.WithoutDynamicCode ? new CliRunOptions { WithoutDynamicCode = true } : null, cancellation);

@@ -230,6 +230,19 @@ public class BoundsTests
     }
 
     [Test]
+    [Arguments(null, "the call used its 10000000 units of fuel")]
+    [Arguments("--instructions", "the call used its 10000000 units of fuel (set a higher budget with --instructions)")]
+    public async Task The_budget_failure_names_the_setting_when_the_user_has_one(string? setting, string detail)
+    {
+        using var session = Open("extism-spin", SessionLimits.Default with { InstructionBudget = 10_000_000, InstructionBudgetSetting = setting });
+
+        var failure = Failed(session.CallHandle(Initialize));
+
+        await Assert.That(failure.Detail).IsEqualTo(detail);
+        await Assert.That(failure.Message).Contains(detail + "; ");
+    }
+
+    [Test]
     public async Task A_spinning_guest_with_a_large_budget_ends_at_its_deadline_within_the_margin()
     {
         var deadline = TimeSpan.FromMilliseconds(500);

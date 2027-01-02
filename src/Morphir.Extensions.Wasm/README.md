@@ -57,7 +57,7 @@ host's own outcome.
 
 | Bound | Mechanism | `GuestFailure.Kind` | Code or outcome |
 | --- | --- | --- | --- |
-| Instruction budget | Fuel set before each call: the contract's `session` budget, `WasmProfileContract.InstructionBudget`. | `BudgetExhausted` | `extension.budget_exhausted` |
+| Instruction budget | Fuel set before each call: the contract's `session` budget, `WasmProfileContract.InstructionBudget`. The failure message names `SessionLimits.InstructionBudgetSetting` when the caller sets it. | `BudgetExhausted` | `extension.budget_exhausted` |
 | Call deadline | The epoch advances every 10 ms. The store's epoch callback runs at each tick on the call's thread and stops the call once `CallDeadline` has passed. | `CallDeadline` | outcome `deadline` |
 | Cancellation | The same callback stops the call at the first tick after the `CancellationToken` passed to `CallHandle` is cancelled. A token cancelled before the call stops it before any guest code runs. | `Cancelled` | outcome `cancelled` |
 | Memory ceiling | The store limit caps each memory, the kernel's and the guest's. The engine refuses growth past it without telling the host, so a trap at the ceiling is the memory limit. | `MemoryLimit` | `extension.memory_limit` |

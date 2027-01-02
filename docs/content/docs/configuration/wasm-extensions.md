@@ -29,8 +29,10 @@ only.
 | Instruction budget | 5,000,000,000 units for each call | The call stops with `extension.budget_exhausted`. |
 | Call deadline | 30 seconds for each call | The call stops, and the session ends with outcome `deadline`. |
 
-The worker takes `--memory-pages`, `--instructions` and `--call-ms` to set other values for one run. A page is
-64 KiB, so the default ceiling is 4096 pages.
+[`morphir generate --instructions <n>`](../cli/generate.md#instruction-budget-of-a-wasm-backend) sets another
+instruction budget for one run, and the message of `extension.budget_exhausted` names the option. `morphir compile` has
+no such option. The worker takes `--memory-pages`, `--instructions` and `--call-ms` to set other values for one run.
+A page is 64 KiB, so the default ceiling is 4096 pages.
 
 ## Memory
 

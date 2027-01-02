@@ -118,6 +118,8 @@ public sealed record GenerateOverrides(string? Input = null, string? Target = nu
     public string? ExtensionId { get; init; }
     /// <summary>Explicit host-only bounded profile; absent preserves normal admission.</summary>
     public string? BoundedProfile { get; init; }
+    /// <summary><c>--instructions</c>: the instruction budget of each call of a WASM backend; absent gives the default.</summary>
+    public string? Instructions { get; init; }
 }
 public sealed record ModelInput(string Path, InputFormat Format = InputFormat.Auto);
 
@@ -154,6 +156,8 @@ public sealed record GenerationSettings(ModelInput Input, RequestedTarget Target
     public ModelInputLease? InputLease { get; init; }
     /// <summary>The explicit host admission profile, applied only on the recorded WASM route.</summary>
     public BoundedGenerationProfile BoundedProfile { get; init; } = BoundedGenerationProfile.Default;
+    /// <summary>The instruction budget of each call of the WASM backend, or null for the default of the contract.</summary>
+    public Morphir.Tooling.Features.Extensions.InstructionBudget? InstructionBudget { get; init; }
 }
 
 /// <summary>
