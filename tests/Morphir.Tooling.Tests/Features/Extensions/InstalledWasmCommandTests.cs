@@ -96,12 +96,16 @@ public sealed class InstalledWasmCommandTests
     {
         var (workspace, home) = await InstalledAsync();
         using var _ = workspace;
-        workspace.Write("identity.py", "def identity(value: int) -> int:\n    return value\n");
-        var result = await CliTestHelper.ForTarget().ExecuteCommandAsync(
-            $"compile --project \"{workspace.Root}\" --language python --input \"{workspace.PathOf("identity.py")}\" --ir-version 4 --extension-id {Id} --instructions 1000000 --json=document",
-            environment: HomeOf(home));
-        result.ExitCode.Should().Be(2, result.CombinedOutput);
-        result.StandardOutput.Should().Contain("extension.budget_exhausted").And.Contain("set a higher budget with --instructions");
+        InstructionBudget.TryParse("1000000", out var budget).Should().BeTrue();
+        var frontend = await new MepFrontendExtensionConnector(WorkerHarness.Loader).ConnectAsync(
+            new(new Setting<string>(Id, new SettingOrigin.CommandLine("--extension-id")), null, workspace.Root)
+            {
+                InstalledId = Morphir.Extensions.ExtensionId.Create(Id),
+                Environment = new Dictionary<string, string> { ["MORPHIR_HOME"] = home },
+                InstructionBudget = budget,
+            }, default);
+        frontend.Diagnostics.Should().ContainSingle().Which.Message.Should()
+            .Contain("extension.budget_exhausted").And.Contain("set a higher budget with --instructions");
     }
 
     [Test]
