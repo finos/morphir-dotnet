@@ -107,6 +107,98 @@ public sealed class GenerationExtensionSelectionTests
         settings.Options.Values["float-equality"].GetString().Should().Be("clr");
     }
 
+    private const string AvroTable = "\n[codegen.avro]\nextension = \"avro-guest\"\n";
+
+    private static GenerateOverrides Avro(CompileWorkspace workspace) => Explicit(workspace) with { Target = "avro" };
+
+    private static async Task<GenerationFailure> Refusal(CompileWorkspace workspace, GenerateOverrides overrides)
+    {
+        var resolved = await Resolver().ResolveAsync(overrides, Invocation(workspace), default);
+        return resolved.Should().BeOfType<Outcome<GenerationSettings>.Failure>(resolved.ToString()).Subject.Error;
+    }
+
+    [Test]
+    public async Task TheKeysOfTheTargetTableGoToTheExtensionWithTheirNamesAndValues()
+    {
+        using var workspace = Workspace(AvroTable
+            + "representation = \"idl\"\ndecimal_scale = 4\nstrict = true\nratio = 0.5\nmodules = [\"Quote\", \"Status\"]\n"
+            + "\n[codegen.avro.type_mappings]\n\"acme:quote#money\" = { logical_type = \"decimal\", sizes = [1, 2] }\n");
+
+        var values = (await Settings(workspace, Avro(workspace))).Options.Values;
+        values.ToDictionary(pair => pair.Key, pair => pair.Value.GetRawText()).Should().BeEquivalentTo(new Dictionary<string, string>
+        {
+            ["representation"] = "\"idl\"",
+            ["decimal_scale"] = "4",
+            ["strict"] = "true",
+            ["ratio"] = "0.5",
+            ["modules"] = "[\"Quote\",\"Status\"]",
+            ["type_mappings"] = "{\"acme:quote#money\":{\"logical_type\":\"decimal\",\"sizes\":[1,2]}}",
+        });
+    }
+
+    [Test]
+    public async Task AnOptionWinsOverTheSameKeyOfTheTargetTable()
+    {
+        using var workspace = Workspace(AvroTable + "representation = \"idl\"\ndecimal_scale = 4\n");
+        var values = (await Settings(workspace, Avro(workspace) with { Options = ["decimal_scale=9"] })).Options.Values;
+        values["decimal_scale"].GetInt32().Should().Be(9);
+        values["representation"].GetString().Should().Be("idl");
+    }
+
+    [Test]
+    public async Task TheKeysGoToAnExtensionThatTheCommandLineSelects()
+    {
+        using var workspace = Workspace("\n[codegen.avro]\ndecimal_scale = 4\n");
+        foreach (var overrides in new[]
+                 {
+                     Avro(workspace) with { Extension = "avro-guest" },
+                     Avro(workspace) with { ExtensionId = "org.example.avro" },
+                 })
+            (await Settings(workspace, overrides)).Options.Values["decimal_scale"].GetInt32().Should().Be(4);
+    }
+
+    [Test]
+    public async Task TheKeysDoNotGoToABuiltInBackendAsCommandLineOptions()
+    {
+        using var workspace = Workspace("\n[codegen.fsharp]\nsince = 2027-01-02\nformat = false\n");
+        (await Settings(workspace, Explicit(workspace))).Options.Values.Should().BeEmpty();
+    }
+
+    [Test]
+    [Arguments("since = 2027-01-02", "codegen.avro.since", "date or time")]
+    [Arguments("ratio = inf", "codegen.avro.ratio", "not finite")]
+    [Arguments("dates = [2027-01-02]", "codegen.avro.dates", "date or time")]
+    [Arguments("release = { since = 2027-01-02 }", "codegen.avro.release.since", "date or time")]
+    [Arguments("token = { env = \"AVRO_TOKEN\" }", "codegen.avro.token", "secret reference")]
+    [Arguments("registry = { user = \"me\", token = { file = \"token.txt\" } }", "codegen.avro.registry.token", "secret reference")]
+    public async Task AValueThatAnExtensionCannotGetIsRefusedWithItsKeyAndFile(string line, string key, string reason)
+    {
+        using var workspace = Workspace(AvroTable + line + "\n");
+        var failure = await Refusal(workspace, Avro(workspace));
+        failure.Kind.Should().Be(GenerationFailureKind.Invocation);
+        var diagnostic = failure.Diagnostics.Single();
+        diagnostic.Code.Should().Be("invalid-backend-option");
+        diagnostic.Message.Should().Contain($"{key} ").And.Contain(workspace.PathOf("morphir.toml")).And.Contain(reason)
+            .And.NotContain("AVRO_TOKEN").And.NotContain("token.txt");
+    }
+
+    [Test]
+    public async Task ATargetTableThatIsASecretReferenceIsRefused()
+    {
+        // A table whose only key is env, file, command or keyring is a secret reference, also when it is the target table.
+        using var workspace = Workspace("\n[codegen.avro]\nfile = \"schema.avsc\"\n");
+        var failure = await Refusal(workspace, Avro(workspace) with { Extension = "avro-guest" });
+        failure.Diagnostics.Single().Message.Should().Contain("codegen.avro ").And.Contain("secret reference");
+    }
+
+    [Test]
+    public async Task AnOptionReplacesAKeyThatHasNoJsonForm()
+    {
+        using var workspace = Workspace(AvroTable + "since = 2027-01-02\n");
+        var values = (await Settings(workspace, Avro(workspace) with { Options = ["since=2027-01-03"] })).Options.Values;
+        values["since"].GetString().Should().Be("2027-01-03");
+    }
+
     [Test]
     public async Task AMalformedKeyOfTheCSharpTableFailsBeforeGeneration()
     {
@@ -297,6 +389,27 @@ public sealed class GenerationExtensionSelectionTests
         var settings = resolved.Should().BeOfType<Outcome<GenerationSettings>.Success>(resolved.ToString()).Subject.Value;
         settings.Extension.Should().BeNull("the built-in backend runs");
         warnings.ToString().Should().StartWith("warning:").And.Contain("morphir.toml").And.Contain("[codegen.fsharp].extension");
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task AnExplicitExtensionWithABrokenConfigurationRunsWithAWarningThatItsKeysWereNotRead(bool project, bool installed)
+    {
+        var (workspace, resolver, warnings) = Broken();
+        using var _ = workspace;
+        var overrides = new GenerateOverrides(workspace.PathOf("model.json"), "avro", workspace.PathOf("gen"))
+        {
+            Extension = installed ? null : "avro-guest",
+            ExtensionId = installed ? "org.example.avro" : null,
+            Project = project ? workspace.Root : null,
+        };
+
+        var resolved = await resolver.ResolveAsync(overrides, Invocation(workspace), default);
+        resolved.Should().BeOfType<Outcome<GenerationSettings>.Success>(resolved.ToString());
+        warnings.ToString().Should().StartWith("warning:").And.Contain("morphir.toml").And.Contain("[codegen.avro]").And.NotContain("built-in");
     }
 
     [Test]

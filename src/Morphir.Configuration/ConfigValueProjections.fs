@@ -5,6 +5,91 @@ open System.Collections.Generic
 open System.Diagnostics.CodeAnalysis
 open System.Globalization
 open System.Runtime.InteropServices
+open System.Text.Json
+
+/// <summary>Why a configured value cannot be sent as JSON. Its text says what the value is, for messages.</summary>
+[<RequireQualifiedAccess>]
+type JsonRefusalKind =
+    /// <summary>A date, a time or both.</summary>
+    | DateOrTime
+    /// <summary>A reference to a secret, which the host does not resolve or send.</summary>
+    | SecretReference
+    /// <summary>An infinite number or not a number.</summary>
+    | NumberNotFinite
+
+    override this.ToString() =
+        match this with
+        | DateOrTime -> "a date or time"
+        | SecretReference -> "a secret reference"
+        | NumberNotFinite -> "a number that is not finite"
+
+/// <summary>
+/// A configured value that cannot be sent as JSON, for C# callers: its key path, one item for each key, and what the value
+/// is, for messages. The value itself is not here, because it can be a secret reference.
+/// </summary>
+[<Sealed>]
+type JsonRefusal internal (keyPath: string list, kind: JsonRefusalKind) =
+
+    /// <summary>The key path below the value that was read. An item of an array has the key path of the array.</summary>
+    member _.KeyPath: IReadOnlyList<string> = Array.ofList keyPath
+
+    /// <summary>What the value is.</summary>
+    member _.Kind: JsonRefusalKind = kind
+
+    override _.ToString() = String.concat "." keyPath + ": " + kind.ToString()
+
+module private JsonForm =
+
+    let rec refusals (path: string list) (value: ConfigValue) : (string list * JsonRefusalKind) list =
+        match value with
+        | ConfigValue.Null
+        | ConfigValue.String _
+        | ConfigValue.Boolean _
+        | ConfigValue.Integer _
+        | ConfigValue.BigInteger _ -> []
+        | ConfigValue.Number number -> if Double.IsFinite number then [] else [ path, JsonRefusalKind.NumberNotFinite ]
+        | ConfigValue.Temporal _ -> [ path, JsonRefusalKind.DateOrTime ]
+        | ConfigValue.SecretReference _ -> [ path, JsonRefusalKind.SecretReference ]
+        | ConfigValue.Array items -> items |> List.collect (refusals [] >> List.map (fun (_, kind) -> path, kind)) |> List.distinct
+        | ConfigValue.Object members ->
+            members
+            |> Map.toList
+            |> List.collect (fun (key, child) -> refusals (path @ [ key ]) child)
+
+    /// Writes a value that has no refusal.
+    let rec write (writer: Utf8JsonWriter) (value: ConfigValue) : unit =
+        match value with
+        | ConfigValue.Null -> writer.WriteNullValue()
+        | ConfigValue.String text -> writer.WriteStringValue text
+        | ConfigValue.Boolean flag -> writer.WriteBooleanValue flag
+        | ConfigValue.Integer number -> writer.WriteNumberValue number
+        | ConfigValue.BigInteger number -> writer.WriteRawValue(number.ToString CultureInfo.InvariantCulture)
+        | ConfigValue.Number number -> writer.WriteNumberValue number
+        | ConfigValue.Array items ->
+            writer.WriteStartArray()
+            items |> List.iter (write writer)
+            writer.WriteEndArray()
+        | ConfigValue.Object members ->
+            writer.WriteStartObject()
+
+            members
+            |> Map.iter (fun key child ->
+                writer.WritePropertyName key
+                write writer child)
+
+            writer.WriteEndObject()
+        | ConfigValue.Temporal _
+        | ConfigValue.SecretReference _ -> invalidOp "The value has no JSON form."
+
+    let element (value: ConfigValue) : JsonElement =
+        use stream = new System.IO.MemoryStream()
+
+        do
+            use writer = new Utf8JsonWriter(stream)
+            write writer value
+
+        use document = JsonDocument.Parse(ReadOnlyMemory(stream.ToArray()))
+        document.RootElement.Clone()
 
 /// <summary>
 /// Typed reads of a <see cref="ConfigValue"/> for C# callers. Each member decides on the union case in F#, with an
@@ -280,3 +365,51 @@ type ConfigValueProjections =
         | ConfigValue.Temporal _
         | ConfigValue.Array _
         | ConfigValue.SecretReference _ -> Array.empty :> IReadOnlyList<KeyValuePair<string, System.Text.Json.JsonElement>>
+
+    /// <summary>
+    /// Every member of a table as a JSON value with the same name, in ordinal order of the key, for C# callers: a list is a
+    /// JSON array and a table is a JSON object. A member that <paramref name="except"/> names is left out. False, with each
+    /// refusal, when a member is or holds a value with no JSON form (a date, a time or a number that is not finite) or a secret
+    /// reference, or when <paramref name="value"/> itself is a secret reference. Another value that is not a table has no members.
+    /// </summary>
+    static member TryJsonMembers
+        (
+            value: ConfigValue,
+            except: IReadOnlyCollection<string>,
+            [<Out; MaybeNullWhen(false)>] members: byref<IReadOnlyList<KeyValuePair<string, JsonElement>>>,
+            [<Out; MaybeNullWhen(true)>] refusals: byref<IReadOnlyList<JsonRefusal>>
+        ) : bool =
+        match value with
+        | ConfigValue.Object table ->
+            let excluded = Set.ofSeq except
+            let sent = table |> Map.filter (fun key _ -> not (excluded.Contains key))
+
+            match JsonForm.refusals [] (ConfigValue.Object sent) with
+            | [] ->
+                members <-
+                    sent
+                    |> Map.toArray
+                    |> Array.sortWith (fun (left, _) (right, _) -> String.CompareOrdinal(left, right))
+                    |> Array.map (fun (key, child) -> KeyValuePair(key, JsonForm.element child))
+
+                refusals <- Unchecked.defaultof<_>
+                true
+            | found ->
+                members <- Unchecked.defaultof<_>
+                refusals <- found |> List.map JsonRefusal |> Array.ofList
+                false
+        | ConfigValue.SecretReference _ ->
+            members <- Unchecked.defaultof<_>
+            refusals <- JsonForm.refusals [] value |> List.map JsonRefusal |> Array.ofList
+            false
+        | ConfigValue.Null
+        | ConfigValue.String _
+        | ConfigValue.Boolean _
+        | ConfigValue.Integer _
+        | ConfigValue.BigInteger _
+        | ConfigValue.Number _
+        | ConfigValue.Temporal _
+        | ConfigValue.Array _ ->
+            members <- Array.empty
+            refusals <- Unchecked.defaultof<_>
+            true

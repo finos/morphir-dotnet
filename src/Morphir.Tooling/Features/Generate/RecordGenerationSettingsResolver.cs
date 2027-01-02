@@ -1,6 +1,7 @@
 // Copyright 2026 FINOS
 // SPDX-License-Identifier: Apache-2.0
 using Morphir.Compilation;
+using Morphir.Extensions;
 using Morphir.IR.Model;
 using Morphir.Tooling.Features.Compile;
 using Morphir.Tooling.Features.TaskRecords;
@@ -21,7 +22,9 @@ namespace Morphir.Tooling.Features.Generate;
 /// takes the backend extension from <c>[codegen.&lt;target&gt;].extension</c>. A configuration that fails to
 /// load fails with exit code 2, except with <c>--input</c> and neither <c>--project</c> nor <c>--config</c>: then
 /// nothing asked for the configuration, and the failure is a warning on <paramref name="warnings"/> (stderr by
-/// default) while the built-in backend runs, as before configuration was read.
+/// default) while the built-in backend runs, as before configuration was read. With <c>--input</c>, an extension that
+/// the command line selects needs no configuration, so the failure is always a warning: the extension then runs without
+/// the keys of <c>[codegen.&lt;target&gt;]</c>.
 /// </para>
 /// </summary>
 public sealed class RecordGenerationSettingsResolver(
@@ -45,24 +48,23 @@ public sealed class RecordGenerationSettingsResolver(
         if (!string.IsNullOrWhiteSpace(overrides.Input))
         {
             var explicitSettings = await inner.ResolveAsync(overrides, context, ct);
-            // Installed identity is exclusive. A legacy --extension may name a configured WASM alias.
-            if (explicitSettings is not Outcome<GenerationSettings>.Success { Value: var settings } || settings.InstalledExtensionId is not null)
-                return explicitSettings;
+            if (explicitSettings is not Outcome<GenerationSettings>.Success { Value: var settings }) return explicitSettings;
             var configuration = Load(overrides, compileContext, readsRecord: false);
             if (configuration is Outcome<LoadedCompileConfiguration>.Failure loadFailure)
             {
-                // An explicit process extension previously needed no project configuration.
-                if (settings.Extension is not null) return explicitSettings;
-                // Only --input, --target and --output were given: nothing asked for the configuration, so a broken or
-                // unrelated discovered one does not fail the command. It is a warning on stderr, never on stdout.
-                if (overrides.Project is null && overrides.Config is null)
-                {
-                    var key = settings.Target is RequestedTarget.Valid warnedTarget ? ProjectCompileSettingsResolver.CodegenExtensionKey(warnedTarget.Id.Value) : "[codegen.<target>].extension";
-                    _warnings.WriteLine($"warning: The project configuration was not loaded, so {key} was not read and the built-in backend runs: "
-                        + string.Join(" ", loadFailure.Error.Diagnostics.Select(diagnostic => diagnostic.Message)));
-                    return explicitSettings;
-                }
-                return Fail(loadFailure.Error);
+                // An extension that the command line selects runs without the configuration. Otherwise, a failure stops the
+                // command only when the user asked for the configuration. The warning is on stderr, never on stdout.
+                var selected = settings.Extension is not null || settings.InstalledExtensionId is not null;
+                if (!selected && (overrides.Project is not null || overrides.Config is not null)) return Fail(loadFailure.Error);
+                var table = settings.Target is RequestedTarget.Valid warnedTarget
+                    ? ProjectCompileSettingsResolver.CodegenTable(warnedTarget.Id.Value)
+                    : "[codegen.<target>]";
+                var consequence = selected
+                    ? $"{table} was not read and the extension runs without its keys"
+                    : $"{table}.extension was not read and the built-in backend runs";
+                _warnings.WriteLine($"warning: The project configuration was not loaded, so {consequence}: "
+                    + string.Join(" ", loadFailure.Error.Diagnostics.Select(diagnostic => diagnostic.Message)));
+                return explicitSettings;
             }
             return WithConfiguredExtension(settings, ((Outcome<LoadedCompileConfiguration>.Success)configuration).Value, compileContext.WorkingDirectory);
         }
@@ -133,17 +135,19 @@ public sealed class RecordGenerationSettingsResolver(
 
     /// <summary>
     /// The settings with the backend extension of <c>[codegen.&lt;target&gt;].extension</c>, when the configuration
-    /// sets it for the requested target, as compile reads <c>[frontend.&lt;language&gt;].extension</c>. An empty
-    /// value is an invocation failure that names the file.
+    /// sets it for the requested target and the command line selects none, as compile reads
+    /// <c>[frontend.&lt;language&gt;].extension</c>, and with the options of the table. An empty value is an invocation
+    /// failure that names the file.
     /// </summary>
     private static Outcome<GenerationSettings> WithConfiguredExtension(GenerationSettings settings, LoadedCompileConfiguration loaded, string workingDirectory)
     {
-        if (settings.InstalledExtensionId is not null) return new Outcome<GenerationSettings>.Success(settings);
         if (settings.Target is not RequestedTarget.Valid target) return new Outcome<GenerationSettings>.Success(settings);
         var config = new ProjectCompileSettingsResolver.ConfigurationView(loaded);
         // The other keys of [codegen.<target>] are configured backend options. They stay apart from --option, because a
-        // backend can put its own carriers between the two (OPT-1).
+        // built-in backend can put its own carriers between the two (OPT-1).
         settings = settings with { Options = settings.Options.WithConfigured(BackendOptions.ConfiguredOf(config.ScalarMembers("codegen", target.Id.Value))) };
+        // Installed identity is exclusive: the configuration selects no other extension, but its keys are still options.
+        if (settings.InstalledExtensionId is not null) return WithExtensionOptions(settings, config, target.Id);
         var configured = settings.Extension ?? config.String("codegen", target.Id.Value, "extension");
         if (configured is null && config.String("extensions", target.Id.Value, "path") is { } path)
             configured = new(target.Id.Value, path.Origin);
@@ -154,8 +158,22 @@ public sealed class RecordGenerationSettingsResolver(
         if (!Morphir.Tooling.Features.Extensions.ConfiguredWasmModule.TryRead(config, configured.Value,
                 loaded.ProjectRoot ?? workingDirectory, out var module, out var error))
             return Fail(GenerationFailure.One(GenerationFailureKind.Invocation, "invalid-extension", error!));
-        return new Outcome<GenerationSettings>.Success(settings with { Extension = configured, WasmModule = module });
+        return WithExtensionOptions(settings with { Extension = configured, WasmModule = module }, config, target.Id);
     }
+
+    /// <summary>
+    /// The settings with each key of <c>[codegen.&lt;target&gt;]</c> except <c>extension</c> as an option of the extension,
+    /// below the options of the command line. The extension decides on the options, so the host changes no name and no value.
+    /// A value that cannot be sent is an invocation failure that names the key and the file, unless an option replaces it.
+    /// </summary>
+    private static Outcome<GenerationSettings> WithExtensionOptions(GenerationSettings settings, ProjectCompileSettingsResolver.ConfigurationView config, TargetId target) =>
+        config.TryJsonMembers(["codegen", target.Value], ["extension", .. settings.Options.Values.Keys], out var members, out var refusals)
+            ? new Outcome<GenerationSettings>.Success(settings with { Options = settings.Options.WithExtensionKeys(members) })
+            : Fail(new GenerationFailure(GenerationFailureKind.Invocation,
+            [
+                .. refusals.Select(refusal => new GenerationDiagnostic("invalid-backend-option",
+                    $"The key {refusal.Origin.Key} in {refusal.Origin.File} has {refusal.Kind}, which is not sent to a backend extension.", refusal.Origin.File))
+            ]));
 
     private static Outcome<GenerationSettings> Fail(GenerationFailure failure) => new Outcome<GenerationSettings>.Failure(failure);
 

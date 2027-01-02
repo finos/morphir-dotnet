@@ -229,9 +229,13 @@ public sealed class GenerationSteps(IGenerationDriver generation, IExtensionDriv
         Generate(target, new GenerationOptions { Extension = extensions.BuiltExtension(BuiltExtension.FSharpBackend), Options = [option] });
 
     [Given("a project whose configuration selects the built F# backend extension for {string}")]
-    public void AProjectThatSelectsTheBuiltExtension(string target) =>
+    public void AProjectThatSelectsTheBuiltExtension(string target) => AProjectThatSelectsTheBuiltExtensionWithTheSetting(target, "");
+
+    /// <summary><paramref name="setting"/> is one more TOML line of the <c>[codegen.&lt;target&gt;]</c> table.</summary>
+    [Given("a project whose configuration selects the built F# backend extension for {string} with the setting {string}")]
+    public void AProjectThatSelectsTheBuiltExtensionWithTheSetting(string target, string setting) =>
         workspace.WriteText(workspace.File("morphir.toml"),
-            $"[project]\nname = \"car/rental\"\n\n[codegen.{target}]\nextension = '{extensions.BuiltExtension(BuiltExtension.FSharpBackend)}'\n");
+            $"[project]\nname = \"car/rental\"\n\n[codegen.{target}]\nextension = '{extensions.BuiltExtension(BuiltExtension.FSharpBackend)}'\n{setting}\n");
 
     [When("I generate {string} from the model for the project")]
     public Task GenerateForTheProject(string target) => Generate(target, new GenerationOptions { Project = workspace.Work });
@@ -239,6 +243,10 @@ public sealed class GenerationSteps(IGenerationDriver generation, IExtensionDriv
     [When("I generate {string} from the model for the project with the extension {string}")]
     public Task GenerateForTheProjectWithTheExtension(string target, string extension) =>
         Generate(target, new GenerationOptions { Project = workspace.Work, Extension = extension });
+
+    [When("I generate {string} from the model for the project with the option {string}")]
+    public Task GenerateForTheProjectWithTheOption(string target, string option) =>
+        Generate(target, new GenerationOptions { Project = workspace.Work, Options = [option] });
 
     [Given("a project whose WASM backend for {string} needs more instructions than the default budget")]
     public void AProjectWhoseWasmBackendNeedsMoreInstructions(string target)

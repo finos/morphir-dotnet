@@ -184,7 +184,8 @@ public abstract class ModelInputLease : IDisposable
 /// Owns JSON values independently of their source document and the caller's dictionary. <see cref="Values"/> are the
 /// options of the command line (<c>--option</c>). <see cref="Configured"/> are the keys of <c>[codegen.&lt;target&gt;]</c>
 /// in the project configuration, which a backend can put below its own carriers, as the C# backend does (OPT-1). A
-/// backend that has no use for them ignores them.
+/// built-in backend that has no use for them ignores them. A backend extension gets <see cref="Values"/> only, so
+/// <see cref="WithExtensionKeys"/> puts the keys of the table there.
 /// </summary>
 public sealed class BackendOptions
 {
@@ -205,6 +206,13 @@ public sealed class BackendOptions
 
     /// <summary>The same command-line options with the given configured options.</summary>
     public BackendOptions WithConfigured(IEnumerable<KeyValuePair<string, JsonElement>> configured) => new(Values, configured);
+
+    /// <summary>
+    /// The options of a backend extension: the members of its <c>[codegen.&lt;target&gt;]</c> table with the names and the
+    /// values of the configuration, and each option of the command line in place of the same member.
+    /// </summary>
+    public BackendOptions WithExtensionKeys(IEnumerable<KeyValuePair<string, JsonElement>> tableMembers) =>
+        new(tableMembers.Where(pair => !Values.ContainsKey(pair.Key)).Concat(Values), Configured);
 
     /// <summary>
     /// The configured options of a <c>[codegen.&lt;target&gt;]</c> table: each scalar key except <c>extension</c>, which

@@ -269,8 +269,10 @@ two steps have the same pattern.
 | Generation | `When I generate {string} from the model with the built F# backend extension` |
 | Generation | `When I generate {string} from the model with the built F# backend extension and the option {string}` |
 | Generation | `Given a project whose configuration selects the built F# backend extension for {string}` |
+| Generation | `Given a project whose configuration selects the built F# backend extension for {string} with the setting {string}` |
 | Generation | `When I generate {string} from the model for the project` |
 | Generation | `When I generate {string} from the model for the project with the extension {string}` |
+| Generation | `When I generate {string} from the model for the project with the option {string}` |
 | Generation | `Given a project whose WASM backend for {string} needs more instructions than the default budget` |
 | Generation | `When I generate {string} from the model with an instruction budget of {string}` |
 | Generation | `When I generate {string} from the model for the project with an instruction budget of {string}` |

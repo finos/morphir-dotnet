@@ -423,7 +423,10 @@ public sealed class ProjectCompileSettingsResolver(ICompileConfigurationLoader l
     /// The key <c>[codegen.&lt;target&gt;].extension</c> of a target, for messages, as TOML writes it: a dotted target id
     /// is one quoted key, <c>[codegen."acme.codegen"].extension</c>.
     /// </summary>
-    public static string CodegenExtensionKey(string targetId) => $"[codegen.{ConfigValueProjections.KeyText([targetId])}].extension";
+    public static string CodegenExtensionKey(string targetId) => $"{CodegenTable(targetId)}.extension";
+
+    /// <summary>The table <c>[codegen.&lt;target&gt;]</c> of a target, for messages, as TOML writes it.</summary>
+    internal static string CodegenTable(string targetId) => $"[codegen.{ConfigValueProjections.KeyText([targetId])}]";
 
     /// <summary>A short description of an origin for messages.</summary>
     public static string Describe(SettingOrigin origin) => origin.Match(
@@ -494,6 +497,32 @@ public sealed class ProjectCompileSettingsResolver(ICompileConfigurationLoader l
         /// <summary>The scalar members of the table at the path, as JSON values, in ordinal order. No table gives none.</summary>
         public IReadOnlyList<KeyValuePair<string, System.Text.Json.JsonElement>> ScalarMembers(params string[] path) =>
             Find(path) is { } table ? ConfigValueProjections.ScalarMembers(table) : [];
+
+        /// <summary>
+        /// Every member of the table at the path except <paramref name="except"/>, as JSON values with the same names. False
+        /// when a value cannot be sent as JSON: <paramref name="refusals"/> then has what each such value is, with the key and
+        /// the file that set it. No table gives no members.
+        /// </summary>
+        public bool TryJsonMembers(string[] path, IReadOnlyCollection<string> except,
+            out IReadOnlyList<KeyValuePair<string, System.Text.Json.JsonElement>> members, out IReadOnlyList<(SettingOrigin.Configuration Origin, JsonRefusalKind Kind)> refusals)
+        {
+            (members, refusals) = ([], []);
+            if (Find(path) is not { } table) return true;
+            if (ConfigValueProjections.TryJsonMembers(table, except, out var found, out var refused))
+            {
+                members = found;
+                return true;
+            }
+            refusals =
+            [
+                .. refused.Select(refusal =>
+                {
+                    string[] key = [.. path, .. refusal.KeyPath];
+                    return (ConfiguredOrigin(key) ?? new SettingOrigin.Configuration("the configuration", ConfigValueProjections.KeyText(key)), refusal.Kind);
+                })
+            ];
+            return false;
+        }
 
         /// <summary>
         /// The extra options of each <c>[frontend.&lt;language&gt;]</c> table, by the language: each scalar key except
