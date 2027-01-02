@@ -196,7 +196,8 @@ public sealed class GenerationExtensionSelectionTests
         failure.Kind.Should().Be(GenerationFailureKind.Invocation);
         var diagnostic = failure.Diagnostics.Single();
         diagnostic.Code.Should().Be("invalid-backend-option");
-        diagnostic.Message.Should().Contain($"{key} ").And.Contain(workspace.PathOf("morphir.toml")).And.Contain(reason)
+        // The configuration names its files with '/' on each operating system.
+        diagnostic.Message.Should().Contain($"{key} ").And.Contain(workspace.PathOf("morphir.toml").Replace('\\', '/')).And.Contain(reason)
             .And.NotContain("AVRO_TOKEN").And.NotContain("token.txt");
     }
 
