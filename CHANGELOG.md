@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `morphir generate --instructions <n>` sets the instruction budget of each call of a WASM backend, from 1 to 9007199254740991, as `morphir extension worker` does. The default stays at 5,000,000,000. An invalid value, or a backend that is not a WASM module, is the usage error `generate.invalid_instructions`. See [Instruction budget of a WASM backend](docs/content/docs/cli/generate.md#instruction-budget-of-a-wasm-backend) ([#724](https://github.com/finos/morphir-dotnet/issues/724)).
+
+### Changed
+- When a WASM backend of `morphir generate` uses its instruction budget, the `extension.budget_exhausted` message names `--instructions` ([#724](https://github.com/finos/morphir-dotnet/issues/724)).
+
 ### Security
 - Update `System.Text.Json` from 11.0.0 to 11.0.1 ([GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg), [GHSA-mr7c-36pq-2g89](https://github.com/advisories/GHSA-mr7c-36pq-2g89)) and `YamlDotNet` from 16.3.0 to 18.1.2 ([GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h)). Each advisory is a denial of service.
 

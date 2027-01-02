@@ -30,6 +30,8 @@ public interface IExternalGenerationBackend : IGenerationBackend, IAsyncDisposab
 public sealed record BackendExtensionRequest(Setting<string> Extension, TargetId Target, string WorkingDirectory)
 {
     internal BoundedGenerationProfile BoundedProfile { get; init; } = BoundedGenerationProfile.Default;
+    /// <summary>The instruction budget of each call of a WASM guest, or null for the default.</summary>
+    public InstructionBudget? InstructionBudget { get; init; }
     /// <summary>Explicit installed identity; null preserves the path/command connector.</summary>
     public ExtensionId? InstalledId { get; init; }
     /// <summary>The exact invocation environment.</summary>
@@ -95,7 +97,7 @@ public sealed class MepBackendExtensionConnector : IBackendExtensionConnector
         var deadline = TimeSpan.FromMilliseconds(offer.Limits.MaxCallMilliseconds);
         if (request.WasmModule is { } module)
         {
-            var limits = RecordedGenerationAdmission.WasmLimits(request.BoundedProfile, offer.Limits);
+            var limits = RecordedGenerationAdmission.WasmLimits(request.BoundedProfile, offer.Limits, request.InstructionBudget);
             if (!TryOpenChannel(module, limits, out var channel, out var code, out var message))
                 return Refuse(code, message);
             var host = new PeerInfo(PeerKind.Cli, MepExtensionCommand.HostName, MepExtensionCommand.HostVersion);
@@ -127,7 +129,7 @@ public sealed class MepBackendExtensionConnector : IBackendExtensionConnector
         string[] arguments;
         if (request.WasmModule is { } module)
         {
-            if (!TryOpenChannel(module, null, out channel, out var code, out var message))
+            if (!TryOpenChannel(module, RecordedGenerationAdmission.InlineWasmLimits(request.InstructionBudget), out channel, out var code, out var message))
                 return new Outcome<IExternalGenerationBackend>.Failure(GenerationFailure.One(GenerationFailureKind.Operational, code, message));
             executable = module.Path;
             arguments = [];

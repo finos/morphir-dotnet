@@ -271,6 +271,9 @@ two steps have the same pattern.
 | Generation | `Given a project whose configuration selects the built F# backend extension for {string}` |
 | Generation | `When I generate {string} from the model for the project` |
 | Generation | `When I generate {string} from the model for the project with the extension {string}` |
+| Generation | `Given a project whose WASM backend for {string} needs more instructions than the default budget` |
+| Generation | `When I generate {string} from the model with an instruction budget of {string}` |
+| Generation | `When I generate {string} from the model for the project with an instruction budget of {string}` |
 | Generation | `Then the generation report names the external F# backend over MEP` |
 | Generation | `Then the generation report has no member {string}` |
 | Generation | `Then the generation report has these members in this order` |

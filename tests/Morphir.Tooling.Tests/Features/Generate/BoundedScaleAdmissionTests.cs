@@ -39,6 +39,21 @@ public sealed class BoundedScaleAdmissionTests
     }
 
     [Test]
+    [Arguments(null)]
+    [Arguments("orders-scale")]
+    public void TheInstructionBudgetAppliesWithEachProfileAndChangesNoOtherLimit(string? name)
+    {
+        BoundedGenerationProfile.TryParse(name, out var profile).Should().BeTrue();
+        Morphir.Tooling.Features.Extensions.InstructionBudget.TryParse("8000000000", out var budget).Should().BeTrue();
+        var offer = RecordedGenerationAdmission.Offer(profile!, ModelReadLimits.Default, wasm: true);
+
+        var normal = RecordedGenerationAdmission.WasmLimits(profile!, offer);
+        normal.InstructionBudget.Should().Be(Morphir.Extensions.Wasm.SessionLimits.Default.InstructionBudget);
+        normal.InstructionBudgetSetting.Should().Be("--instructions");
+        RecordedGenerationAdmission.WasmLimits(profile!, offer, budget).Should().Be(normal with { InstructionBudget = 8_000_000_000UL });
+    }
+
+    [Test]
     public void EveryProfileReservesHalfOfNegotiatedHostCacheForRequestIds()
     {
         RecordedGenerationAdmission.RequestIdReservation(1).Should().Be(0L);

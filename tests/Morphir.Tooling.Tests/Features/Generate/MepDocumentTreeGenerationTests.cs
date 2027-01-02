@@ -14,6 +14,7 @@ using Morphir.Extensions.Wasm;
 using Morphir.IR.Trees;
 using Morphir.Mep;
 using Morphir.TestSupport;
+using Morphir.TestSupport.Drivers;
 using Morphir.TestSupport.Fixtures;
 using Morphir.Tooling.Features.Compile;
 using Morphir.Tooling.Features.Extensions;
@@ -431,8 +432,13 @@ public sealed class MepDocumentTreeGenerationTests
             CopyOrdersFixture("v4", "contextual-json", treeRoot);
         }
 
+        var applied = new List<ulong?>();
         var guest = new OrdersChannelGuest("4.0.0", ModelAccessCodec.MorphirJson, ModelAccessEncoding.ContextualDraft1);
-        var connector = new MepBackendExtensionConnector(null, (_, _) => (guest, "", ""));
+        var connector = new MepBackendExtensionConnector(null, (_, limits) =>
+        {
+            applied.Add(limits?.InstructionBudget);
+            return (guest, "", "");
+        });
         var resolver = new RecordGenerationSettingsResolver(new CliGenerationSettingsResolver(),
             new FileSystemCompileConfigurationLoader(), taskOptions);
         var env = new Dictionary<string, string>(SandboxEnvironment(sandbox), StringComparer.OrdinalIgnoreCase)
@@ -440,8 +446,8 @@ public sealed class MepDocumentTreeGenerationTests
             ["MORPHIR_HOME"] = home
         };
         var overrides = recorded
-            ? new GenerateOverrides(Target: "text", Output: outputDir) { OutDir = outDir, ExtensionId = "org.finos.morphir.orders" }
-            : new GenerateOverrides(Input: treeRoot, Target: "text", Output: outputDir) { ExtensionId = "org.finos.morphir.orders" };
+            ? new GenerateOverrides(Target: "text", Output: outputDir) { OutDir = outDir, ExtensionId = "org.finos.morphir.orders", Instructions = "8000000000" }
+            : new GenerateOverrides(Input: treeRoot, Target: "text", Output: outputDir) { ExtensionId = "org.finos.morphir.orders", Instructions = "8000000000" };
 
         var outcome = await GenerateHandler.Handle(
             new GenerateRequest(overrides, new InvocationContext(projectRoot) { Environment = env }),
@@ -459,6 +465,58 @@ public sealed class MepDocumentTreeGenerationTests
             .Should().Be("https://morphir.finos.org/schemas/ir-context/0.1.0-draft.1/document.schema.json");
         File.ReadAllText(Path.Combine(outputDir, "order.txt")).Should().Be("73\n");
         guest.Disposed.Should().BeTrue();
+        applied.Should().Equal(8_000_000_000UL);
+    }
+
+    /// <summary>A single file goes through the session of one document, and a tree through the model access session.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task AnInstructionBudgetForAnInstalledProcessExtensionIsAnInvocationFailure(bool tree)
+    {
+        await using var scenario = ScenarioWorkspace.Create(Path.Combine(AppContext.BaseDirectory, "Fixtures"));
+        var install = new ExtensionInstallDriver(new NoCli(), scenario);
+        var feed = install.WriteNuGetFolderFeed("Acme.Morphir.Python", "1.2.3");
+        using var http = new HttpClient();
+        var installed = await ExtensionHandlers.InstallFromSourceAsync(
+            new ExtensionSourceInstall("nuget:Acme.Morphir.Python@1.2.3", install.Home.Path, NoProbe: true, DryRun: false, NuGetSource: feed.Path), http, default);
+        installed.Success.Should().BeTrue($"{installed.Code}: {installed.Message}");
+
+        var input = scenario.Directory("model").Path;
+        if (tree) CopyOrdersFixture("v4", "plain-json", input);
+        else
+        {
+            Directory.CreateDirectory(input);
+            input = Path.Combine(input, "model.json");
+            File.WriteAllBytes(input, FixtureCatalog.ReadBytes(FixtureCatalog.Models.V4DailyRate));
+        }
+
+        var output = scenario.Directory("generated").Path;
+        var outcome = await GenerateHandler.Handle(
+            new GenerateRequest(
+                new GenerateOverrides(Input: input, Target: "text", Output: output) { ExtensionId = ExtensionInstallDriver.ExtensionId, Instructions = "8000000000" },
+                new InvocationContext(scenario.Work.Path) { Environment = new Dictionary<string, string> { ["MORPHIR_HOME"] = install.Home.Path } }),
+            new CliGenerationSettingsResolver(), new GenerationModelLoader(new BoundedModelCapture()),
+            new RegisteredBackendResolver([]), new GenerationPublisher(), new MepBackendExtensionConnector(), [], default);
+
+        var failure = outcome.Should().BeOfType<Outcome<GenerationSuccess>.Failure>(outcome.ToString()).Which.Error;
+        failure.Diagnostics.Select(diagnostic => diagnostic.Code).Should().Equal("generate.invalid_instructions");
+        failure.Kind.Should().Be(GenerationFailureKind.Invocation);
+        Directory.Exists(output).Should().BeFalse();
+    }
+
+    /// <summary>The install driver only writes the package here, so a command is an error of the test.</summary>
+    private sealed class NoCli : ICliDriver
+    {
+        public TestTarget Target { get; } = new TestTarget.DevelopmentBuild();
+
+        public Morphir.TestSupport.Drivers.MorphirHost Host => Morphir.TestSupport.Drivers.MorphirHost.Native;
+
+        public Task<CommandResult> RunAsync(IReadOnlyList<string> arguments, CliRunOptions? options = null, CancellationToken cancellation = default) =>
+            throw new InvalidOperationException("The test runs no command.");
+
+        public Task<CommandResult> RunCommandLineAsync(string commandLine, CliRunOptions? options = null, CancellationToken cancellation = default) =>
+            throw new InvalidOperationException("The test runs no command.");
     }
 
     [Test]
@@ -602,13 +660,18 @@ public sealed class MepDocumentTreeGenerationTests
             CopyOrdersFixture("v4", profile, treeRoot);
         }
 
+        var applied = new List<ulong?>();
         var guest = new Draft1OnlyChannelGuest();
-        var connector = new MepBackendExtensionConnector(null, (_, _) => (guest.OpenChannel(), "", ""));
+        var connector = new MepBackendExtensionConnector(null, (_, limits) =>
+        {
+            applied.Add(limits?.InstructionBudget);
+            return (guest.OpenChannel(), "", "");
+        });
         var resolver = new RecordGenerationSettingsResolver(new CliGenerationSettingsResolver(),
             new FileSystemCompileConfigurationLoader(), taskOptions);
         var overrides = recorded
-            ? new GenerateOverrides(Target: "text", Output: outputDir) { OutDir = outDir }
-            : new GenerateOverrides(Input: treeRoot, Target: "text", Output: outputDir) { Project = projectRoot };
+            ? new GenerateOverrides(Target: "text", Output: outputDir) { OutDir = outDir, Instructions = "8000000000" }
+            : new GenerateOverrides(Input: treeRoot, Target: "text", Output: outputDir) { Project = projectRoot, Instructions = "8000000000" };
 
         var outcome = await GenerateHandler.Handle(
             new GenerateRequest(overrides, new InvocationContext(projectRoot) { Environment = SandboxEnvironment(sandbox) }),
@@ -617,6 +680,8 @@ public sealed class MepDocumentTreeGenerationTests
 
         var success = outcome.Should().BeOfType<Outcome<GenerationSuccess>.Success>(outcome.ToString()).Which.Value;
         success.Publication.Artifacts.Should().Equal("converted.txt");
+        // The offer of model access, then the fallback session of one document: each opens the module with the same budget.
+        applied.Should().HaveCountGreaterThan(1).And.OnlyContain(budget => budget == 8_000_000_000UL);
         File.ReadAllText(Path.Combine(outputDir, "converted.txt")).Should().Be("ok\n");
         guest.ReceivedPayloadLayout.Should().Be("single-document");
         guest.ReceivedModelId.Should().Be("acme/orders");

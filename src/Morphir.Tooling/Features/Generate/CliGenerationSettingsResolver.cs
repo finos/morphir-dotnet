@@ -1,3 +1,5 @@
+using Morphir.Tooling.Features.Extensions;
+
 namespace Morphir.Tooling.Features.Generate;
 
 /// <summary>Resolves explicit invocation values, including <c>--extension</c>. No workspace discovery or configuration I/O.</summary>
@@ -18,6 +20,10 @@ public sealed class CliGenerationSettingsResolver : IGenerationSettingsResolver
 
         if (!BoundedGenerationProfile.TryParse(overrides.BoundedProfile, out var boundedProfile))
             return ValueTask.FromResult(Fail("generate.invalid_bounded_profile", "--bounded-profile accepts only orders-scale; omit it for normal limits."));
+
+        InstructionBudget? instructionBudget = null;
+        if (overrides.Instructions is { } instructions && !InstructionBudget.TryParse(instructions, out instructionBudget))
+            return ValueTask.FromResult(Fail(GenerateHandler.InvalidInstructions, InstructionBudget.Rule + "."));
 
         var format = overrides.InputFormat switch
         {
@@ -57,6 +63,7 @@ public sealed class CliGenerationSettingsResolver : IGenerationSettingsResolver
                         : null,
                     InstalledExtensionId = installedId,
                     BoundedProfile = boundedProfile,
+                    InstructionBudget = instructionBudget,
                 }));
         }
         catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)

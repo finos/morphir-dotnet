@@ -28,6 +28,12 @@ public sealed record SessionLimits(long MemoryCeilingBytes, ulong InstructionBud
     /// </summary>
     public static SessionLimits Default => Defaults.Value;
 
+    /// <summary>
+    /// The setting with which the user gives another <see cref="InstructionBudget"/>, for example
+    /// <c>--instructions</c>, or null when the user has none. The message of a call that used its budget names it.
+    /// </summary>
+    public string? InstructionBudgetSetting { get; init; }
+
     /// <summary>The largest request frame the channel passes to the guest, in bytes, counted over the whole frame,
     /// its <c>Content-Length</c> header included. The contract's limit unless set.</summary>
     public long RequestFrameBytes { get; init; } = WasmProfileContract.Pinned.RequestFrameLimitBytes;

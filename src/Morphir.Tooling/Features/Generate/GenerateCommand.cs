@@ -4,6 +4,7 @@ using Foundatio.Mediator;
 using Microsoft.Extensions.DependencyInjection;
 using Morphir.CodeGeneration.FSharp;
 using Morphir.Tooling.Cli;
+using Morphir.Tooling.Features.Extensions;
 using Morphir.Tooling.Infrastructure;
 
 namespace Morphir.Tooling.Features.Generate;
@@ -24,11 +25,12 @@ public sealed class GenerateCommand : Command, IMorphirParseErrorHandler
     private readonly Option<string?> _outDir = new("--out-dir") { Description = "Out root that holds the compile record; overrides MORPHIR_OUT_DIR and workspace.out_dir" };
 
     private readonly Option<string?> _boundedProfile = new("--bounded-profile") { Description = "Opt-in recorded WASM limits: orders-scale. Omit for normal limits" };
+    private readonly Option<string?> _instructions = new(InstructionBudget.OptionName) { Description = "Instruction budget of each call of a WASM backend, in Wasmtime fuel units. Omit for the default of the WASM profile contract" };
 
     public GenerateCommand(IServiceProvider services) : base("generate", "Generate artifacts from a Morphir model")
     {
         Options.Add(_input); Options.Add(_target); Options.Add(_output); Options.Add(_format); Options.Add(_options); Options.Add(_json);
-        Options.Add(_extension); Options.Add(_extensionId); Options.Add(_project); Options.Add(_config); Options.Add(_outDir); Options.Add(_boundedProfile);
+        Options.Add(_extension); Options.Add(_extensionId); Options.Add(_project); Options.Add(_config); Options.Add(_outDir); Options.Add(_boundedProfile); Options.Add(_instructions);
         SetAction(async (result, ct) =>
         {
             var invocation = Bind(result);
@@ -47,6 +49,7 @@ public sealed class GenerateCommand : Command, IMorphirParseErrorHandler
         Config = result.GetValue(_config),
         OutDir = result.GetValue(_outDir),
         BoundedProfile = result.GetValue(_boundedProfile),
+        Instructions = result.GetValue(_instructions),
         Extension = result.GetValue(_extension),
         ExtensionId = result.GetValue(_extensionId),
     };
