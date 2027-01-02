@@ -244,7 +244,8 @@ jobs:
             # The SDK matrix of the C# build integration (design.html, BLD-1): a consumer of the packed Morphir.Lang.CSharp
             # with SDK 10.0.100, 10.0.403 and 11.0.100. SDK 11 generates; an older SDK stops with MORPHIR2010, and the
             # generator, which compiles against the Roslyn of SDK 11.0.100, does not load in its compiler. One OS is
-            # enough: the check is about the compiler of each SDK.
+            # enough: the check is about the compiler of each SDK. The step installs SDK 11.0.100 also, because the job
+            # has the latest patch of global.json, and the matrix selects the exact version.
             - name: Install the SDKs of the C# generator matrix
               if: matrix.os == 'ubuntu-latest'
               uses: actions/setup-dotnet@v5
@@ -252,6 +253,7 @@ jobs:
                   dotnet-version: |
                       10.0.100
                       10.0.403
+                      11.0.100
             - name: Check the C# generator in the SDK matrix
               if: matrix.os == 'ubuntu-latest'
               shell: bash

@@ -54,7 +54,7 @@ At each project or workspace directory, inspect these primary layouts:
 
 Each stem accepts `.json`, `.json5`, `.yaml`, `.yml`, or `.toml`. Both JSON extensions accept JSON5 syntax, including comments, unquoted keys, single-quoted strings, and trailing commas. Duplicate JSON/JSON5 keys are rejected.
 
-YAML follows the pinned MoonBit Moon-Lander Default profile, including nulls, expanded anchors/aliases, empty streams, and custom scalar tags. Raw documents retain nulls for profile-control validation; ordinary null object fields do not erase lower values, and null array elements remain values. The adapters use CsToml 1.8.6 and YamlDotNet 16.3.0. See the [configuration API reference]({{< relref "/docs/configuration/resolution" >}}) and the library's `src/Morphir.Configuration.IO/README.md` for the pinned compatibility evidence.
+YAML follows the pinned MoonBit Moon-Lander Default profile, including nulls, expanded anchors/aliases, empty streams, and custom scalar tags. Raw documents retain nulls for profile-control validation; ordinary null object fields do not erase lower values, and null array elements remain values. The adapters use CsToml 1.8.6 and YamlDotNet 18.1.2. See the [configuration API reference]({{< relref "/docs/configuration/resolution" >}}) and the library's `src/Morphir.Configuration.IO/README.md` for the pinned compatibility evidence.
 
 The enclosing directory is the project location. For example, `/repo/.config/morphir/config.toml` identifies `/repo`, not `/repo/.config/morphir`.
 
