@@ -64,6 +64,7 @@ public class CommandFamilyDriverTests
             Target = "csharp",
             GenerateOutput = workspace.Directory("gen code"),
             ExtensionId = "org.finos.morphir.fsharp-frontend",
+            Instructions = "8000000000",
             Arguments = ["--target", "fsharp"],
         });
         await new CompilationDriver(cli).CompileAsync(new CompilationOptions { Output = CompilationOutput.Document });
@@ -73,7 +74,7 @@ public class CommandFamilyDriverTests
             "compile", "--project", project.Path, "--project-file", workspace.File("my project", "Acme Car.fsproj").Path, "--language", "fsharp",
             "--package-name", "acme/demo", "--output", workspace.Directory("my project", "dist").Path, "--out-dir", workspace.Directory("out dir").Path,
             "--target", "csharp", "--generate-output", workspace.Directory("gen code").Path, "--extension-id", "org.finos.morphir.fsharp-frontend",
-            "--target", "fsharp");
+            "--instructions", "8000000000", "--target", "fsharp");
         cli.Commands[2].Arguments.Should().Equal("compile", "--json=document");
         cli.Commands[0].Options!.Timeout.Should().Be(CompilationDriver.Timeout);
         project.Path.Should().Contain(" ");

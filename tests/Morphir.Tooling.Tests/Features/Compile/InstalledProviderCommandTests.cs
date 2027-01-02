@@ -5,6 +5,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Morphir.Tooling.Features.Compile;
 using Morphir.Tooling.Features.Generate;
 using Morphir.Tooling.Features.Extensions;
+using Morphir.Tooling.Features.Management;
+using Morphir.Tooling.Tests.Features.Extensions;
+using Morphir.TestSupport.Drivers;
 
 namespace Morphir.Tooling.Tests.Features.Compile;
 
@@ -119,6 +122,32 @@ public sealed class InstalledProviderCommandTests
         }, default);
         backend.Should().BeOfType<Outcome<IExternalGenerationBackend>.Failure>().Subject.Error.Diagnostics
             .Select(diagnostic => diagnostic.Code).Should().Equal("extension.home_required");
+    }
+
+    /// <summary>The settings name an installed extension only, so the connector refuses the budget when it is a process.</summary>
+    [Test]
+    public async Task AnInstructionBudgetForAnInstalledProcessFrontendIsRefused()
+    {
+        await using var scenario = ScenarioWorkspace.Create(Path.Combine(AppContext.BaseDirectory, "Fixtures"));
+        var install = new ExtensionInstallDriver(new NoCli(), scenario);
+        var feed = install.WriteNuGetFolderFeed("Acme.Morphir.Python", "1.2.3");
+        using var http = new HttpClient();
+        var installed = await ExtensionHandlers.InstallFromSourceAsync(
+            new ExtensionSourceInstall("nuget:Acme.Morphir.Python@1.2.3", install.Home.Path, NoProbe: true, DryRun: false, NuGetSource: feed.Path), http, default);
+        installed.Success.Should().BeTrue($"{installed.Code}: {installed.Message}");
+        InstructionBudget.TryParse("8000000000", out var budget).Should().BeTrue();
+
+        var frontend = await new MepFrontendExtensionConnector().ConnectAsync(
+            new(new Setting<string>(ExtensionInstallDriver.ExtensionId, new SettingOrigin.CommandLine("--extension-id")), null, scenario.Work.Path)
+            {
+                InstalledId = Morphir.Extensions.ExtensionId.Create(ExtensionInstallDriver.ExtensionId),
+                Environment = new Dictionary<string, string> { ["MORPHIR_HOME"] = install.Home.Path },
+                InstructionBudget = budget,
+            }, default);
+
+        var diagnostic = frontend.Diagnostics.Should().ContainSingle().Subject;
+        diagnostic.CodeOrNull?.Value.Should().Be("compile.invalid_arguments");
+        diagnostic.Message.Should().Contain("WASM frontend");
     }
 
     [Test]

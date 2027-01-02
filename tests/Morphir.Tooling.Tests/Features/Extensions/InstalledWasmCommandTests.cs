@@ -92,6 +92,19 @@ public sealed class InstalledWasmCommandTests
     }
 
     [Test]
+    public async Task TheInstructionBudgetOfCompileAppliesToAnInstalledWasmFrontend()
+    {
+        var (workspace, home) = await InstalledAsync();
+        using var _ = workspace;
+        workspace.Write("identity.py", "def identity(value: int) -> int:\n    return value\n");
+        var result = await CliTestHelper.ForTarget().ExecuteCommandAsync(
+            $"compile --project \"{workspace.Root}\" --language python --input \"{workspace.PathOf("identity.py")}\" --ir-version 4 --extension-id {Id} --instructions 1000000 --json=document",
+            environment: HomeOf(home));
+        result.ExitCode.Should().Be(2, result.CombinedOutput);
+        result.StandardOutput.Should().Contain("extension.budget_exhausted").And.Contain("set a higher budget with --instructions");
+    }
+
+    [Test]
     public async Task GenerateRunsAnInstalledWasmBackend()
     {
         var (workspace, home) = await InstalledAsync();

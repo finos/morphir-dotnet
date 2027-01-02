@@ -873,7 +873,7 @@ public static class FixtureCatalog
             "BoundedOrdersScale/PROVENANCE.md");
     }
 
-    /// <summary>The test guest that needs more instructions than the default budget of a call.</summary>
+    /// <summary>The test guests whose calls need a known number of instructions.</summary>
     public static class InstructionBudget
     {
         private const string Directory = "InstructionBudget/";
@@ -884,9 +884,17 @@ public static class FixtureCatalog
             "the WASM backend that needs more instructions than the default budget", Directory + "over-default.wasm",
             "3952881c56d3f0303a3b15d4e9db37231a09c0c36c1a4e2e9cfd034dc61d8f5b", Provenance);
 
+        /// <summary>A frontend for the language <c>busy</c> whose <c>compileModel</c> runs 5 million instructions.</summary>
+        public static FixtureEntry BusyFrontend { get; } = new(
+            "the WASM frontend that needs 5 million instructions", Directory + "busy-frontend.wasm",
+            "a4465b0a4fb1a9560799166b072bbc86cd21314c94c8dc84665c82b71bd8d063", Provenance);
+
         public static IReadOnlyList<FixtureEntry> Files { get; } =
         [
             OverDefault,
+            BusyFrontend,
+            new("the source of the WASM frontend that needs 5 million instructions", Directory + "busy-frontend.wat",
+                "141e1cb9107d2338e82311f47f5816ba552555c7a3d696d6cdd32f970465a2a1", Provenance),
             new("the source of the WASM backend that needs more instructions than the default budget", Directory + "over-default.wat",
                 "110991b950c2f4b19ccabd3a4cec882ef50181d7ae810fe92ebd7cc7485860ed", Provenance),
         ];

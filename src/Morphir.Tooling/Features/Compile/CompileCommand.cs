@@ -6,6 +6,7 @@ using Foundatio.Mediator;
 using Microsoft.Extensions.DependencyInjection;
 using Morphir.Compilation;
 using Morphir.Tooling.Cli;
+using Morphir.Tooling.Features.Extensions;
 using Severity = Morphir.Compilation.DiagnosticSeverity;
 
 namespace Morphir.Tooling.Features.Compile;
@@ -42,6 +43,7 @@ public sealed class CompileCommand : Command, IMorphirParseErrorHandler
     private readonly Option<string?> _language = new("--language", "-l") { Description = "Source language, for example fsharp" };
     private readonly Option<string?> _extension = new("--extension") { Description = "Frontend extension; overrides [frontend.<language>].extension" };
     private readonly Option<string?> _extensionId = new("--extension-id") { Description = "Installed frontend full extension identity; mutually exclusive with --extension" };
+    private readonly Option<string?> _instructions = new(InstructionBudget.OptionName) { Description = "Instruction budget of each call of a WASM frontend, in Wasmtime fuel units. Omit for the default of the WASM profile contract" };
     private readonly Option<string[]> _input = new("--input", "-i")
     {
         Description = "Source files in compilation order, or one directory",
@@ -74,7 +76,7 @@ public sealed class CompileCommand : Command, IMorphirParseErrorHandler
     public CompileCommand(IServiceProvider services) : base("compile", "Compile source code to Morphir IR")
     {
         _services = services;
-        foreach (var option in new Option[] { _language, _extension, _extensionId, _input, _projectFile, _packageName, _config, _project, _irVersion, _irLayout, _irFormat, _json, _typesOnly, _output, _outDir })
+        foreach (var option in new Option[] { _language, _extension, _extensionId, _instructions, _input, _projectFile, _packageName, _config, _project, _irVersion, _irLayout, _irFormat, _json, _typesOnly, _output, _outDir })
             Options.Add(option);
         // CLI-2: compile can continue into generation.
         foreach (var option in new Option[] { _target, _generateOutput, _generateOptions })
@@ -85,6 +87,9 @@ public sealed class CompileCommand : Command, IMorphirParseErrorHandler
             var mode = JsonOutputOption.ModeOf(result);
             if (result.GetValue(_extension) is not null && result.GetValue(_extensionId) is not null)
                 return await RenderInvocationAsync(output, [Invalid("Choose --extension or --extension-id, not both.")], mode);
+            InstructionBudget? budget = null;
+            if (result.GetValue(_instructions) is { } instructions && !InstructionBudget.TryParse(instructions, out budget))
+                return await RenderInvocationAsync(output, [Invalid(InstructionBudget.Rule + ".")], mode);
             var context = Context;
             var target = CompileTarget.Parse(result.GetValue(_target), result.GetValue(_generateOutput), result.GetValue(_generateOptions),
                 context.WorkingDirectory);
@@ -99,7 +104,7 @@ public sealed class CompileCommand : Command, IMorphirParseErrorHandler
             };
             var mediator = services.GetRequiredService<IMediator>();
             var compiled = await mediator.InvokeAsync<CompileResult>(
-                new CompileCommandRequest(Bind(result) with { Target = generation }, context, observer), ct);
+                new CompileCommandRequest(Bind(result) with { Target = generation, InstructionBudget = budget }, context, observer), ct);
             var report = CompileReport.From(compiled);
             // A note, not a diagnostic: it goes to stderr in every mode, so stdout and the JSON output stay as they were.
             if (compiled.Settings?.IgnoredBackendExtension is { } ignored && generation?.Target is Morphir.Tooling.Features.Generate.RequestedTarget.Valid requested)

@@ -22,6 +22,7 @@ using Morphir.Tooling.Features.Generate;
 using Morphir.Tooling.Features.Management;
 using Morphir.Tooling.Features.TaskRecords;
 using Morphir.Tooling.Tests.Features.Compile;
+using Morphir.Tooling.Tests.Features.Extensions;
 using Morphir.Tooling.Tests.Features.TaskRecords;
 using ModelOperation = Morphir.Mep.ModelOperation;
 using Versioning = Morphir.IR.Versioning;
@@ -503,20 +504,6 @@ public sealed class MepDocumentTreeGenerationTests
         failure.Diagnostics.Select(diagnostic => diagnostic.Code).Should().Equal("generate.invalid_instructions");
         failure.Kind.Should().Be(GenerationFailureKind.Invocation);
         Directory.Exists(output).Should().BeFalse();
-    }
-
-    /// <summary>The install driver only writes the package here, so a command is an error of the test.</summary>
-    private sealed class NoCli : ICliDriver
-    {
-        public TestTarget Target { get; } = new TestTarget.DevelopmentBuild();
-
-        public Morphir.TestSupport.Drivers.MorphirHost Host => Morphir.TestSupport.Drivers.MorphirHost.Native;
-
-        public Task<CommandResult> RunAsync(IReadOnlyList<string> arguments, CliRunOptions? options = null, CancellationToken cancellation = default) =>
-            throw new InvalidOperationException("The test runs no command.");
-
-        public Task<CommandResult> RunCommandLineAsync(string commandLine, CliRunOptions? options = null, CancellationToken cancellation = default) =>
-            throw new InvalidOperationException("The test runs no command.");
     }
 
     [Test]

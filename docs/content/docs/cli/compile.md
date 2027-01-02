@@ -19,7 +19,7 @@ command starts and that compiles the documents. See [Frontend extensions](#front
 ```text
 dotnet-morphir compile [--language <id>] [--input <file>... | --input <directory> | --project-file <file>]
   [--package-name <name>] [--ir-version <version>] [--ir-layout <layout>] [--ir-format json|yaml|ion] [--project <path-or-name>] [--config <file>]
-  [--extension <id-or-path>] [-o <directory>] [--out-dir <directory>]
+  [--extension <id-or-path>] [--instructions <n>] [-o <directory>] [--out-dir <directory>]
   [--target <id> --generate-output <directory> [--option <key>=<value>]...] [--json[=stream|document]]
 ```
 
@@ -37,6 +37,7 @@ dotnet-morphir compile [--language <id>] [--input <file>... | --input <directory
 | `--project` | A project directory, a workspace member path, or a project name. |
 | `--config` | An explicit configuration file. |
 | `--extension` | A frontend extension: a command name, a path, or a `.dll`. Overrides `[frontend.<language>].extension`. |
+| `--instructions` | The instruction budget of each call of a WASM frontend, from 1 to 9007199254740991. The default is 5000000000. See [Instruction budget of a WASM frontend](#instruction-budget-of-a-wasm-frontend). |
 | `--output`, `-o` | Install a copy of the IR in this directory after a successful compile. See [Output](#output). |
 | `--out-dir` | The out root. Overrides `MORPHIR_OUT_DIR` and `workspace.out_dir`. |
 | `--target` | A generation target, for example `fsharp` or `csharp`. Generate code from the compiled IR. See [Compile and generate](#compile-and-generate). |
@@ -257,6 +258,21 @@ An extension failure is exit code 2 with one of these codes:
 | `extension.tuple_unavailable` | The host and the guest agreed no `compileModel` tuple, so no request can be sent. |
 | `extension.protocol_error` | The guest broke the protocol, for example it wrote a log line to stdout. |
 | `extension.timeout` | The guest did not answer before the deadline. |
+
+### Instruction budget of a WASM frontend
+
+Each call of a [WASM frontend](../configuration/wasm-extensions.md) has a budget of 5,000,000,000 instructions, in
+Wasmtime fuel units. A large project can need more. The call then stops with `extension.budget_exhausted`, no IR is
+published, and the message names the option. Run the command again with a higher budget:
+
+```sh
+morphir compile --language python --input src/rates.py --package-name acme/demo --instructions 20000000000
+```
+
+The budget applies to each call of the run, and the call deadline of 30 seconds does not change. A value that is not
+an integer from 1 to 9007199254740991 is a usage error, `compile.invalid_arguments`. So is the option with a frontend
+that is not a WASM module: a built-in frontend or a guest process has no instruction budget. With `--target`, the
+budget applies to the frontend only, because `compile` generates with a built-in backend.
 
 Upstream qualification: the MEP guest kit of `finos/morphir` still needs a legacy `0.1` stage, so the guest
 is not qualified with it yet. The guest is checked against the pinned `0.2.0-draft.1` contract and the

@@ -55,6 +55,9 @@ public sealed record CompilationOptions
     /// <summary>The installed frontend extension to use (<c>--extension-id</c>).</summary>
     public string? ExtensionId { get; init; }
 
+    /// <summary>The instruction budget of each call of a WASM frontend (<c>--instructions</c>), as the user writes it.</summary>
+    public string? Instructions { get; init; }
+
     /// <summary>
     /// More arguments, after the others and in their order. For a scenario whose subject is an option that this
     /// record does not name, for example a combination of options that the command refuses.
@@ -95,6 +98,7 @@ public sealed class CompilationDriver(ICliDriver cli) : ICompilationDriver
         Add(arguments, "--target", options.Target);
         Add(arguments, "--generate-output", options.GenerateOutput?.Path);
         Add(arguments, "--extension-id", options.ExtensionId);
+        Add(arguments, "--instructions", options.Instructions);
         arguments.AddRange(options.Arguments);
         return cli.RunAsync(arguments, new CliRunOptions { Timeout = Timeout }, cancellation);
     }
