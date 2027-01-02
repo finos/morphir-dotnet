@@ -158,6 +158,24 @@ public sealed class GenerationExtensionSelectionTests
     }
 
     [Test]
+    public async Task TwoKeysThatDifferOnlyInTheSeparatorAreTwoOptionsOfAnExtension()
+    {
+        using var workspace = Workspace("\n[codegen.avro]\nfoo_bar = 1\nfoo-bar = 2\n");
+        foreach (var overrides in new[]
+                 {
+                     Avro(workspace) with { Extension = "avro-guest" },
+                     Avro(workspace) with { ExtensionId = "org.example.avro" },
+                 })
+        {
+            var options = (await Settings(workspace, overrides)).Options;
+            options.Values["foo_bar"].GetInt32().Should().Be(1);
+            options.Values["foo-bar"].GetInt32().Should().Be(2);
+            // A built-in backend has one option for the two spellings, and the option's own spelling wins.
+            options.Configured["foo-bar"].GetInt32().Should().Be(2);
+        }
+    }
+
+    [Test]
     public async Task TheKeysDoNotGoToABuiltInBackendAsCommandLineOptions()
     {
         using var workspace = Workspace("\n[codegen.fsharp]\nsince = 2027-01-02\nformat = false\n");
