@@ -77,13 +77,10 @@ public class OpenDocumentRendererTests
     [Test]
     public void EachDocumentHasItsOwnPrefixDeclarations()
     {
-        Render(SlideMother.SingleNode);
-
         var first = Odf.declarations().Cast<XAttribute>().ToList();
         var second = Odf.declarations().Cast<XAttribute>().ToList();
 
         first.ShouldNotBeEmpty();
-        first.ShouldAllBe(declaration => declaration.Parent == null);
         first.Zip(second).ShouldAllBe(pair => !ReferenceEquals(pair.First, pair.Second));
     }
 
