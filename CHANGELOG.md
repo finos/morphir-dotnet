@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- OpenDocument exports of `Morphir.Diagrams.Slides` that run at the same time no longer fail with `Duplicate attribute`: each document has its own XML prefix declarations ([#727](https://github.com/finos/morphir-dotnet/issues/727)).
+
 ### Security
 - Update `System.Text.Json` from 11.0.0 to 11.0.1 ([GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg), [GHSA-mr7c-36pq-2g89](https://github.com/advisories/GHSA-mr7c-36pq-2g89)) and `YamlDotNet` from 16.3.0 to 18.1.2 ([GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h)). Each advisory is a denial of service.
 
