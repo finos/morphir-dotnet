@@ -389,13 +389,19 @@ public sealed class SessionStore : IDisposable
         {
             return trap.Type switch
             {
-                TrapCode.OutOfFuel => (GuestFailureKind.BudgetExhausted, $"the call used its {Limits.InstructionBudget} units of fuel"),
+                TrapCode.OutOfFuel => (GuestFailureKind.BudgetExhausted, BudgetUsed(Limits)),
                 TrapCode.Interrupt => (GuestFailureKind.CallDeadline, $"the engine interrupted the call after {callClock.Elapsed.TotalMilliseconds:0} ms"),
                 _ => (GuestFailureKind.GuestTrap, FirstLine(trap.Message)),
             };
         }
 
         return (GuestFailureKind.GuestTrap, FirstLine(failure.Message));
+    }
+
+    static string BudgetUsed(SessionLimits limits)
+    {
+        var used = $"the call used its {limits.InstructionBudget} units of fuel";
+        return limits.InstructionBudgetSetting is { } setting ? $"{used} (set a higher budget with {setting})" : used;
     }
 
     static string FirstLine(string message) => message.Split('\n', 2)[0].TrimEnd('\r');

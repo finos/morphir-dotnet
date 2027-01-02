@@ -1,5 +1,7 @@
 // Copyright 2026 FINOS
 // SPDX-License-Identifier: Apache-2.0
+using Morphir.TestSupport.Fixtures;
+
 namespace Morphir.BlackBox.Tests.Steps;
 
 /// <summary>The steps of the <c>generate</c> command, of its report and of its output directory.</summary>
@@ -237,6 +239,22 @@ public sealed class GenerationSteps(IGenerationDriver generation, IExtensionDriv
     [When("I generate {string} from the model for the project with the extension {string}")]
     public Task GenerateForTheProjectWithTheExtension(string target, string extension) =>
         Generate(target, new GenerationOptions { Project = workspace.Work, Extension = extension });
+
+    [Given("a project whose WASM backend for {string} needs more instructions than the default budget")]
+    public void AProjectWhoseWasmBackendNeedsMoreInstructions(string target)
+    {
+        workspace.WriteBytes(workspace.File("busy.wasm"), FixtureCatalog.ReadBytes(FixtureCatalog.InstructionBudget.OverDefault));
+        workspace.WriteText(workspace.File("morphir.toml"),
+            $"[project]\nname = \"car/rental\"\n\n[extensions.{target}]\npath = \"busy.wasm\"\nabi = \"extism-kernel-v1\"\n");
+    }
+
+    [When("I generate {string} from the model with an instruction budget of {string}")]
+    public Task GenerateWithTheInstructionBudget(string target, string instructions) =>
+        Generate(target, new GenerationOptions { Instructions = instructions });
+
+    [When("I generate {string} from the model for the project with an instruction budget of {string}")]
+    public Task GenerateForTheProjectWithTheInstructionBudget(string target, string instructions) =>
+        Generate(target, new GenerationOptions { Project = workspace.Work, Instructions = instructions });
 
     [Then("the generation report names the external F# backend over MEP")]
     public void TheReportNamesTheExternalBackend()

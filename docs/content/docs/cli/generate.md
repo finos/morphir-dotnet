@@ -18,6 +18,7 @@ input is an explicit `--input`, or else the IR of the most recent
 morphir generate [--input <file-or-directory>] --target <fsharp|csharp> --output <directory>
   [--input-format auto|json|yaml|ion] [--option KEY=VALUE ...] [--json[=stream|document]]
   [--extension <path-or-command>] [--project <path-or-name>] [--config <file>] [--out-dir <directory>]
+  [--instructions <n>]
 ```
 
 ## Options
@@ -34,6 +35,7 @@ morphir generate [--input <file-or-directory>] --target <fsharp|csharp> --output
 | `--project` | The project directory, workspace member path or project name: its compile record without `--input`, and its configuration |
 | `--config` | An explicit configuration file of the project |
 | `--out-dir` | Without `--input`: the out root. Overrides `MORPHIR_OUT_DIR` and `workspace.out_dir` |
+| `--instructions` | The instruction budget of each call of a WASM backend, from 1 to 9007199254740991. The default is 5000000000. See [Instruction budget of a WASM backend](#instruction-budget-of-a-wasm-backend) |
 
 Paths resolve against the invocation directory. With `--input`, no project
 configuration is required. `generate` reads the project configuration only for the
@@ -196,6 +198,28 @@ with error diagnostics:
 
 Selection by an installed extension id is not available: the value is a command, a path or a `.dll`, as for
 `compile`.
+
+### Instruction budget of a WASM backend
+
+Each call of a [WASM backend](../configuration/wasm-extensions.md) has a budget of 5,000,000,000 instructions, in
+Wasmtime fuel units. A large model can need more. The call then stops, nothing is published, and the message names
+the option:
+
+```text
+extension.budget_exhausted: the call ran past its instruction budget: the call used its 5000000000 units of fuel (set a higher budget with --instructions); ...
+```
+
+Run the command again with a higher budget:
+
+```sh
+morphir generate --input lcr-morphir-ir.json --target avro --output avro --instructions 20000000000
+```
+
+The budget applies to each call of the run, and the call deadline of 30 seconds does not change. A value that is not
+an integer from 1 to 9007199254740991 is a usage error, `generate.invalid_instructions`. So is the option with a
+backend that is not a WASM module: a built-in backend or a guest process has no instruction budget. You can use
+`--instructions` together with `--bounded-profile orders-scale`. The profile sets other limits and does not change the
+budget.
 
 ## Input from a prior compile
 

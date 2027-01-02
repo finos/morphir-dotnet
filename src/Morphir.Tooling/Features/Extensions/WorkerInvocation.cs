@@ -77,7 +77,7 @@ public abstract record WorkerInvocation
     const string RequestBytes = "--request-bytes";
     const string ResponseBytes = "--response-bytes";
     const string CallMs = "--call-ms";
-    const string Instructions = "--instructions";
+    const string Instructions = InstructionBudget.OptionName;
     const string MemoryPages = "--memory-pages";
     const string JsonFlag = "--json";
     const string HelpFlag = "--help";

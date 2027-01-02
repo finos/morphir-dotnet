@@ -873,6 +873,25 @@ public static class FixtureCatalog
             "BoundedOrdersScale/PROVENANCE.md");
     }
 
+    /// <summary>The test guest that needs more instructions than the default budget of a call.</summary>
+    public static class InstructionBudget
+    {
+        private const string Directory = "InstructionBudget/";
+        private const string Provenance = Directory + "PROVENANCE.md";
+
+        /// <summary>A backend for the target <c>text</c> whose <c>generateModel</c> runs 5.5 billion instructions.</summary>
+        public static FixtureEntry OverDefault { get; } = new(
+            "the WASM backend that needs more instructions than the default budget", Directory + "over-default.wasm",
+            "3952881c56d3f0303a3b15d4e9db37231a09c0c36c1a4e2e9cfd034dc61d8f5b", Provenance);
+
+        public static IReadOnlyList<FixtureEntry> Files { get; } =
+        [
+            OverDefault,
+            new("the source of the WASM backend that needs more instructions than the default budget", Directory + "over-default.wat",
+                "110991b950c2f4b19ccabd3a4cec882ef50181d7ae810fe92ebd7cc7485860ed", Provenance),
+        ];
+    }
+
     /// <summary>Test guests that select a fixed memory and frame allowance.</summary>
     public static class BoundedWasmLimits
     {
@@ -1219,7 +1238,7 @@ public static class FixtureCatalog
     /// <summary>Every file that the catalog owns and serves.</summary>
     public static IReadOnlyCollection<FixtureEntry> All { get; } =
     [
-        .. Kit.Files, Mep.BoundedGenerationSession, .. BoundedWasmLimits.Files, OrdersScale.Guest, .. BoundedGenerationReceipts.Files,
+        .. Kit.Files, Mep.BoundedGenerationSession, .. BoundedWasmLimits.Files, .. InstructionBudget.Files, OrdersScale.Guest, .. BoundedGenerationReceipts.Files,
         .. Models.All, .. BoundedOrders.Files, BoundedOrders.ExpandedV4, .. Trees.AcmeDemo, .. Trees.Written,
         .. UpstreamIr.Documents, UpstreamIr.RichModelIon, .. UpstreamIr.KitFeatures, UpstreamIr.IonDraft, UpstreamIr.EscapedNamesInput, .. UpstreamIr.IonReferences, Rfc8785.Text, RdfNQuads.Corpus, RdfXml.Corpus, RdfCanon.Corpus, OkfDocuments.CommonMark,
         WasmHost.Corpus, WasmHost.UnknownNamespaceModule, WasmHost.ExtismEchoModule, .. Context.Files, .. Context.Policy.Files,

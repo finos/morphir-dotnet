@@ -31,6 +31,9 @@ public sealed record GenerationSuccess(string Target, string Backend, string Inp
 /// <summary>Coordinates generation through injectable application boundaries in the existing mediator.</summary>
 public static class GenerateHandler
 {
+    internal const string InvalidInstructions = "generate.invalid_instructions";
+    internal const string InstructionsNeedWasm = "--instructions sets the budget of a WASM backend, and the selected backend is not a WASM module. Omit it.";
+
     /// <summary>
     /// Runs one generate with the MEP backend extension connector and no registered backends to protect: the
     /// signature of earlier releases, kept for compiled callers. See the overload with the connector. The mediator does not use it.
@@ -59,6 +62,13 @@ public static class GenerateHandler
             var resolution = await settingsResolver.ResolveAsync(command.Overrides, command.Context, ct);
             if (resolution is Outcome<GenerationSettings>.Failure settingsFailure) return GenerationStages.Failed(settingsFailure.Error, null);
             var settings = ((Outcome<GenerationSettings>.Success)resolution).Value;
+            // A backend that is not a WASM module has no instruction budget. An installed extension shows its kind only when it
+            // is connected, so the connector makes the same check for it.
+            if (settings.InstructionBudget is not null && settings.WasmModule is null && settings.InstalledExtensionId is null)
+            {
+                settings.InputLease?.Dispose();
+                return GenerationStages.Failed(GenerationFailure.One(GenerationFailureKind.Invocation, InvalidInstructions, InstructionsNeedWasm), null);
+            }
             if (settings.InputLease is RecordGenerationSettingsResolver.RecordLease recorded
                 && recorded.Output.Ir.Layout == TaskRecords.IrLayout.DocumentTree
                 && recorded.Output.Ir.Format is TaskRecords.IrStorageFormat.Json or TaskRecords.IrStorageFormat.Yaml
@@ -78,6 +88,7 @@ public static class GenerateHandler
                         InstalledId = settings.InstalledExtensionId,
                         WasmModule = settings.WasmModule,
                         BoundedProfile = settings.BoundedProfile,
+                        InstructionBudget = settings.InstructionBudget,
                         Environment = command.Context.Environment,
                     };
                     var connector = backendExtensions as MepBackendExtensionConnector ?? new MepBackendExtensionConnector();
@@ -109,6 +120,7 @@ public static class GenerateHandler
                     InstalledId = settings.InstalledExtensionId,
                     WasmModule = settings.WasmModule,
                     BoundedProfile = settings.BoundedProfile,
+                    InstructionBudget = settings.InstructionBudget,
                     Environment = command.Context.Environment,
                 };
                 var connector = backendExtensions as MepBackendExtensionConnector ?? new MepBackendExtensionConnector();
@@ -141,7 +153,7 @@ public static class GenerateHandler
         IEnumerable<IGenerationBackend> registered)
     {
         var connected = await connector.ConnectAsync(new BackendExtensionRequest(extension, target, context.WorkingDirectory)
-        { InstalledId = settings.InstalledExtensionId, Environment = context.Environment, WasmModule = settings.WasmModule }, ct);
+        { InstalledId = settings.InstalledExtensionId, Environment = context.Environment, WasmModule = settings.WasmModule, InstructionBudget = settings.InstructionBudget }, ct);
         if (connected is Outcome<IExternalGenerationBackend>.Failure connectFailure) return GenerationStages.Failed(connectFailure.Error, null);
         await using var backend = ((Outcome<IExternalGenerationBackend>.Success)connected).Value;
         var id = backend.Descriptor.Id;

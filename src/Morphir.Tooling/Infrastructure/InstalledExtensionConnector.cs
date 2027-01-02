@@ -20,9 +20,10 @@ internal interface IInstalledProviderObservation { JsonElement? Provider { get; 
 /// <summary>Composes opaque installed records with the existing MEP connectors and their awaited lifetimes.</summary>
 internal static class InstalledExtensionConnector
 {
-    internal sealed class Refused(string code, string message) : IOException(message)
+    internal sealed class Refused(string code, string message, GenerationFailureKind kind = GenerationFailureKind.Operational) : IOException(message)
     {
         public string Code { get; } = code;
+        public GenerationFailureKind Kind { get; } = kind;
     }
 
     private static IReadOnlyDictionary<string, string> EnvironmentOf(IReadOnlyDictionary<string, string>? environment) =>
@@ -41,6 +42,16 @@ internal static class InstalledExtensionConnector
             ? await InstalledExtensions.CaptureOverlayAsync(home, overlay, id, host, ct)
             : await InstalledExtensions.CaptureAsync(home, id, host, ct);
         return result.Match(value => value, failure => throw new Refused(failure.Code, failure.Message));
+    }
+
+    private static GenerationFailure Refusal(Exception error) => error is Refused refused
+        ? GenerationFailure.One(refused.Kind, refused.Code, refused.Message)
+        : GenerationFailure.One(GenerationFailureKind.Operational, "extension.unavailable", error.Message);
+
+    private static void RefuseInstructionsWithoutWasm(BackendExtensionRequest request, CapturedExtension captured)
+    {
+        if (request.InstructionBudget is not null && !captured.IsWasm)
+            throw new Refused(GenerateHandler.InvalidInstructions, GenerateHandler.InstructionsNeedWasm, GenerationFailureKind.Invocation);
     }
 
     private static void Check(InstalledActivationRecord record, Morphir.Mep.NegotiatedSession session) =>
@@ -132,6 +143,7 @@ internal static class InstalledExtensionConnector
             var environment = EnvironmentOf(request.Environment);
             captured = await CaptureAsync(request.InstalledId!, environment, null, ct);
             var wasm = captured.IsWasm;
+            RefuseInstructionsWithoutWasm(request, captured);
             var options = new MepBackendOptions(wasm ? captured.Module!.ModulePath : captured.Activation.EntryPointPath,
                 wasm ? [] : captured.Record.Arguments, request.Target)
             {
@@ -142,7 +154,7 @@ internal static class InstalledExtensionConnector
                 HostVersion = MepExtensionCommand.HostVersion
             };
             var connected = wasm
-                ? await MepGenerationBackend.ConnectChannelAsync(options, OpenModule(captured, wasmLoader, null, openChannel), ct)
+                ? await MepGenerationBackend.ConnectChannelAsync(options, OpenModule(captured, wasmLoader, RecordedGenerationAdmission.InlineWasmLimits(request.InstructionBudget), openChannel), ct)
                 : await MepGenerationBackend.ConnectAsync(options, ct);
             if (connected is Outcome<MepGenerationBackend>.Failure failure)
             {
@@ -158,8 +170,7 @@ internal static class InstalledExtensionConnector
             if (captured is not null)
                 await AsyncOwnership.RunAsync(captured, async () => { if (guest is not null) await guest.DisposeAsync(); return true; });
             if (error is OperationCanceledException) throw;
-            return new Outcome<IExternalGenerationBackend>.Failure(GenerationFailure.One(GenerationFailureKind.Operational,
-                error is Refused refused ? refused.Code : "extension.unavailable", error.Message));
+            return new Outcome<IExternalGenerationBackend>.Failure(Refusal(error));
         }
     }
 
@@ -175,12 +186,13 @@ internal static class InstalledExtensionConnector
         {
             var environment = EnvironmentOf(request.Environment);
             captured = await CaptureAsync(request.InstalledId!, environment, null, ct);
+            RefuseInstructionsWithoutWasm(request, captured);
             var deadline = TimeSpan.FromMilliseconds(offer.Limits.MaxCallMilliseconds);
             Outcome<IModelAccessGuest> started;
             if (captured.IsWasm)
             {
                 var wasmOffer = RecordedGenerationAdmission.ClampForWasm(request.BoundedProfile, offer);
-                var wasmLimits = RecordedGenerationAdmission.WasmLimits(request.BoundedProfile, wasmOffer.Limits);
+                var wasmLimits = RecordedGenerationAdmission.WasmLimits(request.BoundedProfile, wasmOffer.Limits, request.InstructionBudget);
                 wasmChannel = OpenModule(captured, wasmLoader, wasmLimits, openChannel);
                 var host = new PeerInfo(PeerKind.Cli, MepExtensionCommand.HostName, MepExtensionCommand.HostVersion);
                 started = (await MepChannelGuest.StartModelAccessAsync(wasmChannel, host, wasmOffer, deadline, ct))
@@ -219,8 +231,7 @@ internal static class InstalledExtensionConnector
             if (captured is not null)
                 await AsyncOwnership.RunAsync(captured, async () => { if (guest is not null) await ((IAsyncDisposable)guest).DisposeAsync(); return true; });
             if (error is OperationCanceledException) throw;
-            return new Outcome<ModelAccessConnection>.Failure(GenerationFailure.One(GenerationFailureKind.Operational,
-                error is Refused refused ? refused.Code : "extension.unavailable", error.Message));
+            return new Outcome<ModelAccessConnection>.Failure(Refusal(error));
         }
     }
 
