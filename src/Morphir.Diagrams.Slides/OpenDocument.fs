@@ -39,8 +39,9 @@ module internal Odf =
     /// The ODF version written.
     let version = "1.3"
 
-    /// The prefix declarations of the content and styles documents.
-    let declarations =
+    /// The prefix declarations of the content and styles documents. Each document needs new attributes: an XAttribute
+    /// belongs to the first element that takes it, and exports can run at the same time.
+    let declarations () =
         [
             "office", office
             "style", style
@@ -701,7 +702,7 @@ type internal OdfPage(fit: SlideFit, typeface: string, styles: OdfStyles, ids: D
 module internal OdfParts =
     let private document (name: XName) (children: obj list) =
         Packaging.xml (fun writer ->
-            let root = XElement(name, Odf.declarations @ [ Odf.attribute (Odf.office + "version") Odf.version :> obj ] @ children)
+            let root = XElement(name, Odf.declarations () @ [ Odf.attribute (Odf.office + "version") Odf.version :> obj ] @ children)
             root.WriteTo writer)
 
     /// The content document: the automatic styles, then one page for each layout.

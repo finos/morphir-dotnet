@@ -69,6 +69,21 @@ public class OpenDocumentRendererTests
         seekable.Length.ShouldBeGreaterThan(0);
     }
 
+    /// <summary>
+    /// An attribute belongs to the first element that takes it. When two documents take the same new attribute at the
+    /// same time, one of them fails with "Duplicate attribute". Only the first exports of a process can show this, so
+    /// the test checks the cause.
+    /// </summary>
+    [Test]
+    public void EachDocumentHasItsOwnPrefixDeclarations()
+    {
+        var first = Odf.declarations().Cast<XAttribute>().ToList();
+        var second = Odf.declarations().Cast<XAttribute>().ToList();
+
+        first.ShouldNotBeEmpty();
+        first.Zip(second).ShouldAllBe(pair => !ReferenceEquals(pair.First, pair.Second));
+    }
+
     [Test]
     public void EachLayoutIsAPageOfTheSlideSize()
     {
