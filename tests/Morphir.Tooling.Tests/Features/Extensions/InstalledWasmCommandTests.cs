@@ -96,7 +96,8 @@ public sealed class InstalledWasmCommandTests
     {
         var (workspace, home) = await InstalledAsync();
         using var _ = workspace;
-        InstructionBudget.TryParse("1000000", out var budget).Should().BeTrue();
+        // The start of the guest needs more on one platform than on another, so the budget is lower than each need.
+        InstructionBudget.TryParse("1000", out var budget).Should().BeTrue();
         var frontend = await new MepFrontendExtensionConnector(WorkerHarness.Loader).ConnectAsync(
             new(new Setting<string>(Id, new SettingOrigin.CommandLine("--extension-id")), null, workspace.Root)
             {
